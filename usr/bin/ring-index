@@ -89,43 +89,42 @@ sub get_path_list {
     return \@path_list;
 }
 
-# -------------------------------------------------
-# Setup image to be used in generating a hash
+# ------------------------------------------------------------------------
+# Generate signature, ahash, dhash, and phash for an image
 
-sub prepare_image {
-    my ($filename, $width, $height) = @_;
+sub generate_hashes {
+    my ($filename) = @_;
 
     my $img = Image::Magick->new;
 
     my $err = $img->Read($filename);
     die "Cannot read $filename: $err" if $err;
 
-    $err = $img->Resize(
-        width  => $width,
-        height => $height,
-    );
-    die "Cannot resize $filename: $err" if $err;
+    my $sig_img   = $img->Clone();
+    my $ahash_img = $img->Clone();
+    my $dhash_img = $img->Clone();
+    my $phash_img = $img->Clone();
 
-    # Convert to grayscale
-    $err = $img->Set(colorspace => 'Gray');
-    die "Cannot convert $filename to grayscale: $err" if $err;
+    $ahash_img->Set(colorspace => 'Gray');
+    $ahash_img->Resize(width => 8, height => 8);
 
-    return $img;
-}
+    $dhash_img->Set(colorspace => 'Gray');
+    $dhash_img->Resize(width => 9, height => 8);
 
-# ------------------------------------------------
-# Generate an ahash given a file name
+    $phash_img->Set(colorspace => 'Gray');
+    $phash_img->Resize(width => 32, height => 32);
 
-sub get_ahash {
-    my ($filename) = @_;
-
-    my $img = prepare_image($filename, 8, 8);
-
+    my %hashes = ();
     my @pixels;
 
+    # Set signature
+    $hashes{'signature'} = $sig_img->Get('signature');
+
+    # Set ahash
+    @pixels = ();
     for my $y (0 .. 7) {
         for my $x (0 .. 7) {
-            my @p = $img->GetPixel(x => $x, y => $y);
+            my @p = $ahash_img->GetPixel(x => $x, y => $y);
             push @pixels, $p[0];
         }
     }
@@ -134,80 +133,135 @@ sub get_ahash {
     $average += $_ for @pixels;
     $average /= @pixels;
 
-    my $hash = 0;
-
+    my $ahash = 0;
     for my $p (@pixels) {
-        $hash <<= 1;
-        $hash |= ($p >= $average) ? 1 : 0;
+        $ahash <<= 1;
+        $ahash |= ($p >= $average) ? 1 : 0;
     }
     undef $img;
+    $hashes{'ahash'} = sprintf("%016x", $ahash);
 
-    my $ahash_hex = sprintf("%016x", $hash);
-    dbg("ahash_hex: $ahash_hex") if $opt_debug;
-
-    return $ahash_hex;
-}
-
-# ------------------------------------------------
-# Generate a dhash given a filename
-
-sub get_dhash {
-    my ($filename) = @_;
-
-    my $img = prepare_image($filename, 9, 8);
-
-    my $hash = 0;
-
+    # set dhash
+    my $dhash = 0;
     for my $y (0 .. 7) {
         for my $x (0 .. 7) {
 
-            my @p1 = $img->GetPixel(x => $x,     y => $y);
-            my @p2 = $img->GetPixel(x => $x + 1, y => $y);
+            my @p1 = $dhash_img->GetPixel(x => $x,     y => $y);
+            my @p2 = $dhash_img->GetPixel(x => $x + 1, y => $y);
 
-            $hash <<= 1;
-            $hash |= ($p1[0] > $p2[0]) ? 1 : 0;
+            $dhash <<= 1;
+            $dhash |= ($p1[0] > $p2[0]) ? 1 : 0;
         }
     }
     undef $img;
+    $hashes{'dhash'} = sprintf("%016x", $dhash);
 
-    my $dhash_hex = sprintf("%016x", $hash);
-    dbg("dhash_hex: $dhash_hex") if $opt_debug;
+    # set phash
 
-    return $dhash_hex;
+    # Get the 32x32 pixel values.
+    @pixels = ();
+    for my $y (0 .. 31) {
+        for my $x (0 .. 31) {
+            my @p = $phash_img->GetPixel(x => $x, y => $y);
+            push @pixels, $p[0];
+        }
+    }
+
+    # Calculate the 2-D DCT.
+    my @dct;
+    for my $u (0 .. 31) {
+        for my $v (0 .. 31) {
+            my $sum = 0;
+            for my $x (0 .. 31) {
+                for my $y (0 .. 31) {
+                    $sum
+                      += $pixels[$y * 32 + $x] *
+                      cos((2 * $x + 1) * $u * 3.141592653589793 / 64) *
+                      cos((2 * $y + 1) * $v * 3.141592653589793 / 64);
+                }
+            }
+
+            my $cu = ($u == 0) ? 1 / sqrt(2) : 1;
+            my $cv = ($v == 0) ? 1 / sqrt(2) : 1;
+
+            $dct[$u * 32 + $v] = 0.25 * $cu * $cv * $sum;
+        }
+    }
+
+    # Take the upper-left 8x8 DCT coefficients.
+    # Skip [0,0], which represents the overall brightness.
+    my @low;
+
+    for my $u (0 .. 7) {
+        for my $v (0 .. 7) {
+            next if $u == 0 && $v == 0;
+            push @low, $dct[$u * 32 + $v];
+        }
+    }
+
+    # Median of the low-frequency coefficients.
+    my @sorted = sort { $a <=> $b } @low;
+    my $median = $sorted[@sorted / 2];
+
+    # Construct the 64-bit hash.
+    my $phash = 0;
+
+    for my $value (@low) {
+        $phash <<= 1;
+        $phash |= ($value > $median) ? 1 : 0;
+    }
+    $hashes{'phash'} = sprintf "%016x\n", $phash;
+
+    return \%hashes;
 }
 
-# ------------------------------------------------
-# store the raw signature and path
+# ------------------------------------------------------------------------
+# Store the signature and hashes
 
-sub set_signature {
-    my ($path, $sig, $ahash, $dhash) = @_;
+sub set_hashes {
+    my ($path, $hashes_ref) = @_;
+
+    my %hashes = %{$hashes_ref};
 
     my $sql = 'INSERT INTO picture_input_index SET';
     $sql .= ' path = ?,';
     $sql .= ' signature = ?,';
     $sql .= ' ahash = ?,';
-    $sql .= ' dhash = ?';
+    $sql .= ' dhash = ?,';
+    $sql .= ' phash = ?';
     $sql .= ' ON DUPLICATE KEY UPDATE';
     $sql .= ' signature = ?,';
     $sql .= ' ahash = ?,';
     $sql .= ' dhash = ?,';
+    $sql .= ' phash = ?,';
     $sql .= ' date_last_maint = NOW() ';
 
     if ($opt_confirm) {
         my $sth = $DBH->prepare($sql);
-        $sth->execute($path, $sig, $ahash, $dhash, $sig, $ahash, $dhash);
+        $sth->execute(
+            $path,
+            $hashes{'signature'},
+            $hashes{'ahash'},
+            $hashes{'dhash'},
+            $hashes{'phash'},
+            $hashes{'signature'},
+            $hashes{'ahash'},
+            $hashes{'dhash'},
+            $hashes{'phash'}
+        );
         if ($sth->err) {
             sql_die($sql, $sth->err, $sth->errstr);
         }
         msg('info', "For $path");
-        msg('info', "  Setting signature: $sig");
-        msg('info', "  Setting ahash:     $ahash");
-        msg('info', "  Setting dhash:     $dhash");
+        msg('info', "  Setting signature: $hashes{'signature'}");
+        msg('info', "  Setting ahash:     $hashes{'ahash'}");
+        msg('info', "  Setting dhash:     $hashes{'dhash'}");
+        msg('info', "  Setting phash:     $hashes{'phash'}");
     } else {
         msg('proposing', "For $path");
-        msg('proposing', "  signature: $sig");
-        msg('proposing', "  ahash:     $ahash");
-        msg('proposing', "  dhash:     $dhash");
+        msg('proposing', "  Setting ahash:     $hashes{'ahash'}");
+        msg('proposing', "  Setting dhash:     $hashes{'dhash'}");
+        msg('proposing', "  Setting phash:     $hashes{'phash'}");
     }
     return;
 }
@@ -309,11 +363,8 @@ for my $d (sort @{$dirs_ref}) {
                 next;
             }
         }
-        my $sig   = image_signature($p);
-        my $ahash = get_ahash($p);
-        my $dhash = get_dhash($p);
-        dbg("sig:$sig ahash:$ahash dhash:$dhash p:$p") if $opt_debug;
-        set_signature($p, $sig, $ahash, $dhash);
+        my $hashes_ref = generate_hashes($p);
+        set_hashes($p, $hashes_ref);
     }
     print("\n");
 }
