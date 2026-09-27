@@ -89,10 +89,34 @@ sub get_path_list {
     return \@path_list;
 }
 
-# ------------------------------------------------
-# Generater an ahash given a file name
+# -------------------------------------------------
+# Setup image to be used in generating a hash
 
-sub ahash {
+sub prepare_image {
+    my ($filename, $width, $height) = @_;
+
+    my $img = Image::Magick->new;
+
+    my $err = $img->Read($filename);
+    die "Cannot read $filename: $err" if $err;
+
+    $err = $img->Resize(
+        width  => $width,
+        height => $height,
+    );
+    die "Cannot resize $filename: $err" if $err;
+
+    # Convert to grayscale
+    $err = $img->Set(colorspace => 'Gray');
+    die "Cannot convert $filename to grayscale: $err" if $err;
+
+    return $img;
+}
+
+# ------------------------------------------------
+# Generate an ahash given a file name
+
+sub get_ahash {
     my ($filename) = @_;
 
     my $img = prepare_image($filename, 8, 8);
@@ -116,14 +140,18 @@ sub ahash {
         $hash <<= 1;
         $hash |= ($p >= $average) ? 1 : 0;
     }
+    undef $img;
 
-    return sprintf("%016x", $hash);
+    my $ahash_hex = sprintf("%016x", $hash);
+    dbg("ahash_hex: $ahash_hex") if $opt_debug;
+
+    return $ahash_hex;
 }
 
 # ------------------------------------------------
 # Generate a dhash given a filename
 
-sub dhash {
+sub get_dhash {
     my ($filename) = @_;
 
     my $img = prepare_image($filename, 9, 8);
@@ -140,32 +168,46 @@ sub dhash {
             $hash |= ($p1[0] > $p2[0]) ? 1 : 0;
         }
     }
+    undef $img;
 
-    return sprintf("%016x", $hash);
+    my $dhash_hex = sprintf("%016x", $hash);
+    dbg("dhash_hex: $dhash_hex") if $opt_debug;
+
+    return $dhash_hex;
 }
 
 # ------------------------------------------------
 # store the raw signature and path
 
 sub set_signature {
-    my ($path, $sig) = @_;
+    my ($path, $sig, $ahash, $dhash) = @_;
 
     my $sql = 'INSERT INTO picture_input_index SET';
     $sql .= ' path = ?,';
-    $sql .= ' signature = ?';
+    $sql .= ' signature = ?,';
+    $sql .= ' ahash = ?,';
+    $sql .= ' dhash = ?';
     $sql .= ' ON DUPLICATE KEY UPDATE';
     $sql .= ' signature = ?,';
+    $sql .= ' ahash = ?,';
+    $sql .= ' dhash = ?,';
     $sql .= ' date_last_maint = NOW() ';
 
     if ($opt_confirm) {
         my $sth = $DBH->prepare($sql);
-        $sth->execute($path, $sig, $sig);
+        $sth->execute($path, $sig, $ahash, $dhash, $sig, $ahash, $dhash);
         if ($sth->err) {
             sql_die($sql, $sth->err, $sth->errstr);
         }
-        msg('info', "$sig set for $path");
+        msg('info', "For $path");
+        msg('info', "  Setting signature: $sig");
+        msg('info', "  Setting ahash:     $ahash");
+        msg('info', "  Setting dhash:     $dhash");
     } else {
-        msg('proposing', "$path = $sig");
+        msg('proposing', "For $path");
+        msg('proposing', "  signature: $sig");
+        msg('proposing', "  ahash:     $ahash");
+        msg('proposing', "  dhash:     $dhash");
     }
     return;
 }
@@ -267,9 +309,11 @@ for my $d (sort @{$dirs_ref}) {
                 next;
             }
         }
-        my $sig = image_signature($p);
-        dbg("sig:$sig p:$p") if $opt_debug;
-        set_signature($p, $sig);
+        my $sig   = image_signature($p);
+        my $ahash = get_ahash($p);
+        my $dhash = get_dhash($p);
+        dbg("sig:$sig ahash:$ahash dhash:$dhash p:$p") if $opt_debug;
+        set_signature($p, $sig, $ahash, $dhash);
     }
     print("\n");
 }
@@ -291,10 +335,9 @@ ring-index [<ring_id>] [--id=<ring id>] [--progress=int]
 
 =head1 DESCRIPTION
 
-Process the input directories for a picture ring instance.  The
-picture_input_index table is updated.  The primary keyt to this
-table is path. The signature stored is the signature generated
-by ImageMagick.
+Process the input directories for a images in the ring input
+directory storing the ahash, dhash, and ImageMagick signature
+in the picture_input_index table.
 
 =head1 OPTIONS AND ARGUMENTS
 
