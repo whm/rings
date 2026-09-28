@@ -1,3 +1,11 @@
+picture-rings (3.34) unstable; urgency=medium
+
+  * Don't die when there is a problem reading an image file.
+    Log the error to the picture_input_index table and move
+    on.
+
+ -- Bill MacAllister <bill@ca-zephyr.org>  Mon, 28 Sep 2026 10:16:04 +0000
+
 picture-rings (3.33) unstable; urgency=medium
 
   * Update the ring-index script to store the ahash and dhash

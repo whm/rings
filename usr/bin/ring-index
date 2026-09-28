@@ -95,10 +95,16 @@ sub get_path_list {
 sub generate_hashes {
     my ($filename) = @_;
 
-    my $img = Image::Magick->new;
+    my %hashes = ();
 
+    my $img = Image::Magick->new;
     my $err = $img->Read($filename);
-    die "Cannot read $filename: $err" if $err;
+    if ($err) {
+        my $t = "Cannot read $filename: $err";
+        msg('error', $t);
+        $hashes{'error'} = $t;
+        return \%hashes;
+    }
 
     my $sig_img   = $img->Clone();
     my $ahash_img = $img->Clone();
@@ -114,7 +120,6 @@ sub generate_hashes {
     $phash_img->Set(colorspace => 'Gray');
     $phash_img->Resize(width => 32, height => 32);
 
-    my %hashes = ();
     my @pixels;
 
     # Set signature
@@ -266,6 +271,33 @@ sub set_hashes {
     return;
 }
 
+# ------------------------------------------------------------------------
+# Store the signature and hashes
+
+sub set_error {
+    my ($path, $text) = @_;
+
+    my $sql = 'INSERT INTO picture_input_index SET';
+    $sql .= ' path = ?,';
+    $sql .= ' error = ?';
+    $sql .= ' ON DUPLICATE KEY UPDATE';
+    $sql .= ' error = ?,';
+    $sql .= ' date_last_maint = NOW() ';
+
+    if ($opt_confirm) {
+        my $sth = $DBH->prepare($sql);
+        $sth->execute(
+            $path,
+            $text,
+            $text
+        );
+        if ($sth->err) {
+            sql_die($sql, $sth->err, $sth->errstr);
+        }
+    }
+    return;
+}
+
 ##############################################################################
 # Main Routine
 ##############################################################################
@@ -364,7 +396,12 @@ for my $d (sort @{$dirs_ref}) {
             }
         }
         my $hashes_ref = generate_hashes($p);
-        set_hashes($p, $hashes_ref);
+        my %hashes     = %{$hashes_ref};
+        if ($hashes{'error'}) {
+            set_error($p, $hashes{'error'});
+        } else {
+            set_hashes($p, $hashes_ref);
+        }
     }
     print("\n");
 }
