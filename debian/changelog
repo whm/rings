@@ -1,3 +1,17 @@
+picture-rings (3.35) unstable; urgency=medium
+
+  * Rename ring-index and ring-set-info to ring-set-input and ring-connect
+    respectively.  The ring-set-input scripts only updates the
+    picture_input_index table.  The ring-connect updates the pid in
+    picture_input_index and the source_file in pictures_information.
+  * Add ring-set-db as a script to update the pictures_information
+    entries once the is a pid match between pictures_information
+    and picture_input_index rows.
+  * Remove image_signature from Rings::Common.
+  * Add image_hashes to Rings::Common.
+
+ -- Bill MacAllister <bill@ca-zephyr.org>  Thu, 01 Oct 2026 07:39:12 +0000
+
 picture-rings (3.34) unstable; urgency=medium
 
   * Don't die when there is a problem reading an image file.

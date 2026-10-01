@@ -68,37 +68,42 @@ sub get_file_regex {
 
 sub save_file {
 
-    (my $a_fullname) = @_;
+    (my $input_path) = @_;
 
-    if (!-e $a_fullname) {
-        return "File not found $a_fullname";
+    if (!-e $input_path) {
+        return "File not found $input_path";
     }
 
     if ($CONF->debug) {
-        dbg("Saving file: $a_fullname");
+        dbg("Saving file: $input_path");
     }
 
     # Pull out the file name, the file type, and the parent directory
-    my ($a_vol, $a_dirs, $a_filename) = File::Spec->splitpath($a_fullname);
-    my ($a_mime_type, $a_filetype) = validate_mime_type($a_fullname);
-    my $a_lot
+    my ($a_vol, $a_dirs, $a_filename) = File::Spec->splitpath($input_path);
+    my ($a_mime_type, $a_filetype) = validate_mime_type($input_path);
+    my $pic_lot
       = normalize_lot(substr($a_dirs, length($CONF->picture_input_root)));
 
-    my $in_file_size = -s $a_fullname;
+    my $in_file_size = -s $input_path;
     if ($CONF->debug) {
-        dbg("file:$a_fullname size:$in_file_size");
+        dbg("file:$input_path size:$in_file_size");
     }
     if ($in_file_size < 1) {
-        return "Zero length file $a_fullname";
+        return "Zero length file $input_path";
     }
 
     # Check for duplicate picture
-    my $in_signature = image_signature($a_fullname);
+    my $hashes_ref   = image_hashes($input_path);
+    my %hashes       = %{$hashes_ref};
+    my $in_signature = $hashes{'signature'};
+    if (!$in_signature) {
+        return "Missing signature for $input_path";
+    }
     if (!$opt_force) {
         my @dup_list = dup_check_signature($in_signature);
         my $dup_cnt  = scalar(@dup_list);
         if ($dup_cnt > 0) {
-            msg('info', "Skipping duplicate $a_fullname");
+            msg('info', "Skipping duplicate $input_path");
             return;
         }
     }
@@ -107,24 +112,23 @@ sub save_file {
     my $pid = get_next_id("pid");
 
     # Set the path for the new image
-    my $pic_path = create_picture_dirs($a_lot, 'raw');
+    my $pic_path = create_picture_dirs($pic_lot, 'raw');
     my $pic_base = "${pid}.${a_filetype}";
     my $pic_file = "${pic_path}/${pic_base}";
 
     # Copy the file into place
-    if (!File::Copy::syscopy($a_fullname, $pic_file)) {
-        my $m = "Problem copying $a_fullname to $pic_file, $!";
+    if (!File::Copy::syscopy($input_path, $pic_file)) {
+        my $m = "Problem copying $input_path to $pic_file, $!";
         msg('warn', $m);
         return $m;
     }
 
     # Get the metadata of the new file and store it
     my %new_pic = get_meta_data($pic_file);
-    store_meta_data($pid, \%new_pic);
-    store_file_data($pid, $a_fullname);
+    store_ring_data($pid, $input_path, $pic_lot, \%new_pic);
+    store_input_data($pid, $input_path);
 
     create_picture($pid, 'raw', $pic_file, \%new_pic);
-
     queue_action_set($pid, 'SIZE');
     set_new_picture($pid);
 

@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # -------------------------------------------------------------------
 # Copyright (c) 2026, Bill MacAllister <bill@ca-zephyr.org>
-# File: ring-set-info
+# File: ring-connect
 # Description: Update rings entries to ensure consistency
 
 use strict;
@@ -182,25 +182,43 @@ sub dhash {
 }
 
 # ------------------------------------------------
-# set the raw signature given a pid and the signature
+# set input pid
 
-sub set_db_signature {
-    my ($pid, $sig) = @_;
+sub set_input_pid {
+    my ($path, $pid) = @_;
 
-    my $sql = 'UPDATE pictures_information SET';
-    $sql .= ' raw_signature = ?';
-    $sql .= ' WHERE pid = ?';
+    my $sql = 'UPDATE picture_input_index SET';
+    $sql .= ' pid = ?';
+    $sql .= ' WHERE path = ?';
     if ($opt_confirm) {
-        my $sth = $DBH->prepare($sql);
-        $sth->execute($sig, $pid);
+        my $sth = $DBH_UPDATE->prepare($sql);
+        $sth->execute($pid, $path);
         if ($sth->err) {
             sql_die($sql, $sth->err, $sth->errstr);
         }
     } else {
-        msg(
-            'PROPOSING',
-            "$pid to set raw_signature"
-        );
+        msg('proposing', "Setting $pid for $path");
+    }
+    return;
+}
+
+# ------------------------------------------------
+# set ring source_file
+
+sub set_source_file {
+    my ($pid, $path) = @_;
+
+    my $sql = 'UPDATE pictures_information SET';
+    $sql .= ' source_file = ?';
+    $sql .= ' WHERE pid = ?';
+    if ($opt_confirm) {
+        my $sth = $DBH_UPDATE->prepare($sql);
+        $sth->execute($path, $pid);
+        if ($sth->err) {
+            sql_die($sql, $sth->err, $sth->errstr);
+        }
+    } else {
+        msg('proposing', "Setting source_file $path for $pid");
     }
     return;
 }
@@ -211,150 +229,77 @@ sub set_db_signature {
 sub read_and_update {
     my ($pid) = @_;
 
-    my $type_list = get_file_regex();
-
-    my $sel = 'SELECT picture_lot';
-    $sel .= ', file_name';
-    $sel .= ', raw_signature';
-    $sel .= ', source_file';
-    $sel .= ' FROM pictures_information';
-    $sel .= ' WHERE pid = ?';
+    # Compare paths
+    my $sel = 'SELECT ';
+    $sel .= ' ring.source_file,';
+    $sel .= ' indx.path, ';
+    $sel .= ' indx.pid';
+    $sel .= ' FROM pictures_information ring';
+    $sel .= ' JOIN picture_input_index indx';
+    $sel .= ' ON ring.raw_source = indx.path';
+    $sel .= ' WHERE ring.pid = ?';
 
     if ($opt_debug) {
         dbg($sel);
     }
-
     my $sth = $DBH->prepare($sel);
     $sth->execute($pid);
     if ($sth->err) {
         sql_die($sel, $sth->err, $sth->errstr);
     }
     while (my $row = $sth->fetchrow_hashref) {
-        my $db_lot     = $row->{picture_lot};
-        my $db_file    = $row->{file_name};
-        my $db_sig     = $row->{raw_signature};
-        my $db_in_path = $row->{source_file};
-
-        my $ring_sig;
-        my $raw_root  = $CONF->picture_root . "/$db_lot/raw/$pid";
-        my $ring_path = get_file_path($raw_root);
-        if (-e $ring_path) {
-            $ring_sig = image_signature($ring_path);
-            msg('okay', "$pid ring file found ($ring_path)");
+        if ($row->{pid} eq $pid) {
+            msg('info', "pid $pid already set for " . $row->{path});
         } else {
-            msg('info', "$pid ring root ($raw_root)");
-            msg('warn', "$pid ring file not found ($ring_path)");
+            set_input_pid($row->{path}, $pid);
         }
-
-        # db file paths test
-        my $in_dir       = $CONF->picture_input_root . "/$db_lot";
-        my $in_file_path = "$in_dir/$db_file";
-        if ($in_file_path ne $db_in_path) {
-            msg('warn', "$pid file paths mismatch");
-            msg('info', "$pid  in file path: $in_file_path");
-            msg('info', "$pid    db in path: $db_in_path");
-            if (-e $in_file_path) {
-                set_source_path($pid, $in_file_path);
-            } else {
-                msg('warn', "$pid file not found $in_file_path");
-            }
+        if ($row->{source_file} eq $row->{path}) {
+            msg('info', "source_file already set for " . $row->{path});
         } else {
-            msg('okay', "$pid db file paths consistent");
+            set_source_file($pid, $row->{path});
         }
-
-        my $in_sig;
-        if (-e $db_in_path) {
-            $in_sig = image_signature($db_in_path);
-            msg('okay', "$pid DB in file found: $db_in_path");
-        } else {
-            msg('warn', "$pid in file not found: $db_in_path");
-            if (-e $in_dir) {
-                msg('info', "$pid in lot directory found: $in_dir");
-            } else {
-                msg(
-                    'info',
-                    "$pid in lot directory not found: $in_dir"
-                );
-            }
-        }
-
-        # signature tests
-        if ($db_sig eq $in_sig && $in_sig eq $ring_sig) {
-            # If both signatures from both files are found and they
-            # match the database then no signature updates are
-            #  required.
-            msg('okay', "$pid files and DB signtures match");
-        } elsif ($in_sig) {
-            if ($in_sig ne $db_sig) {
-                msg('warn', "$pid input/database signature mismatch");
-                msg('info', "  in_sig: ($in_sig)");
-                msg('info', "  db_sig: ($db_sig)");
-            } elsif ($in_sig ne $ring_sig) {
-                msg('warn', "$pid ring/database signature mismatch");
-                msg('info', "  in_sig: ($in_sig)");
-                msg('info', "ring_sig: ($ring_sig)");
-            } else {
-                msg('warn', "$pid signature mispatch");
-                msg('info', "  in_sig: ($in_sig)");
-                msg('info', "  db_sig: ($db_sig)");
-                msg('info', "ring_sig: ($ring_sig)");
-            }
-            if ($in_sig eq $ring_sig && $db_sig ne $ring_sig) {
-                # if the signatures from the files match and the db
-                # signature differs then set the db signature to
-                # match the files.
-                msg(
-                    'info',
-                    "$pid File signatures match, db to be updated"
-                );
-                if ($opt_confirm) {
-                    msg('update', "$pid Setting db signature from files");
-                    set_db_signature($pid, $in_sig);
-                } else {
-                    msg('propose', "$pid set db signature from files");
-                }
-            } else {
-                # The input file is linked to the db entry, but
-                # there is a signature mis-match.  In this case the
-                # input file is taken as the source of truth.  The
-                # input process should be reproduced.
-                if ($opt_confirm) {
-                    msg('info', "$pid Copying $db_in_path to $ring_path");
-                    if (!File::Copy::syscopy($db_in_path, $ring_path)) {
-                        my $m = "copy of $db_in_path to $ring_path, $!";
-                        msg('fatal', $m);
-                    }
-                    msg('info', "$pid Setting raw signature");
-                    set_db_signature($pid, $in_sig);
-                    msg('info', "$pid Queueing an image SIZE action");
-                    queue_action_set($pid, 'SIZE');
-                } else {
-                    msg('propose', "$pid process input file $db_in_path");
-                }
-            }
-        } elsif ($db_sig ne $in_sig) {
-            msg('info', 'Database signature - Input signature mismatch');
-            msg('info', "  in_sig: $in_sig");
-            msg('info', "  db_sig: $db_sig");
-            # If the db signature does not match the the ring file
-            # signature then set the db signature to the signature
-            # from the file.
-            if ($opt_confirm) {
-                msg('info', "$pid Set db signature from input file");
-                set_db_signature($pid, $in_sig);
-            } else {
-                msg('propose', "$pid Set db signature from input file");
-            }
-        } else {
-            msg(
-                'warn',
-                "$pid signature problem requires manual resolution"
-            );
-            msg('info', "  in_sig: $in_sig");
-            msg('info', "  db_sig: $db_sig");
-            msg('info', "ring_sig: $ring_sig");
-        }
+        return;
     }
+
+    # Compare signatures
+    my $sel = 'SELECT ';
+    $sel .= ' source_file,';
+    $sel .= ' path,';
+    $sel .= ' indx.pid as indx_pid';
+    $sel .= ' FROM pictures_information ring';
+    $sel .= ' JOIN picture_input_index indx';
+    $sel .= ' ON ring.raw_signature = indx.signature';
+    $sel .= ' WHERE ring.pid = ?';
+
+    if ($opt_debug) {
+        dbg($sel);
+    }
+    my $sth = $DBH->prepare($sel);
+    $sth->execute($pid);
+    if ($sth->err) {
+        sql_die($sel, $sth->err, $sth->errstr);
+    }
+    while (my $row = $sth->fetchrow_hashref) {
+        if ($row->{indx_pid} eq $pid) {
+            msg('info', "pid $pid already set for " . $row->{path});
+        } else {
+            set_input_pid($row->{path}, $pid);
+        }
+        if ($row->{source_file} eq $row->{path}) {
+            msg(
+                'info',
+                'source_file ' . $row->{source_file} . " already set for $pid"
+            );
+        } else {
+            set_source_file($pid, $row->{path});
+            return;
+        }
+        set_path_pid($row->{path}, $pid);
+        return;
+    }
+
+    # Compare hashes
+    # To be implemented
 
     return;
 }
@@ -363,7 +308,7 @@ sub read_and_update {
 # Main Routine
 ##############################################################################
 
-print ">>> ring-set-info\n";
+print ">>> ring-connect\n";
 
 # -- get options
 GetOptions(
@@ -457,11 +402,11 @@ __END__
 
 =head1 NAME
 
-ring-set-info - set picture information from the raw picture
+ring-connect - set picture information from the raw picture
 
 =head1 SYNOPSIS
 
-ring-set-info [<ring_id>] [--id=<ring id>] [--start=<int>]
+ring-connect [<ring_id>] [--id=<ring id>] [--start=<int>]
 [--end=<int>] [--update] [--progress=int] [--signature] [--debug]
 [--help] [--manual]
 
