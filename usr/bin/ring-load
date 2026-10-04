@@ -94,13 +94,6 @@ GetOptions(
     'verbose'  => \$opt_verbose
 );
 
-if ($opt_debug) {
-    $CONF->debug($opt_debug);
-}
-if ($CONF->debug) {
-    dbg("Initialize timer.");
-}
-
 # help the poor souls out
 if ($opt_manual) {
     pod2usage(-verbose => 2);
@@ -123,7 +116,7 @@ if ($opt_debug) {
 my %id_list = get_id_list();
 if (!$id_list{$id}) {
     msg('error', "unknown ID $id");
-    msg('info', 'Valid IDs:');
+    msg('info',  'Valid IDs:');
     for my $i (sort keys %id_list) {
         msg('info', "    $i");
     }
@@ -135,6 +128,13 @@ if ($opt_debug) {
 }
 get_config($ring_conf);
 set_display();
+
+if ($opt_debug) {
+    $CONF->debug($opt_debug);
+}
+if ($CONF->debug) {
+    dbg("Initialize timer.");
+}
 
 # -- Open up connections to the MySQL data
 db_connect();
@@ -220,7 +220,7 @@ This picture-load-daemon script performs the following actions.
 metadata in the pictures_information table.
 
 =item * Adds a "SIZE" entry in the picture_action_queue.
- 
+
 =item * Removes the input directory from the picture_load_queue
 directory.
 

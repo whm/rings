@@ -70,6 +70,7 @@ BEGIN {
       sql_die
       sql_format_datetime
       store_input_data
+      store_meta_data
       store_ring_data
       trim
       unix_seconds
@@ -565,7 +566,7 @@ sub get_next_id {
         my $sth_update = $DBH_UPDATE->prepare($cmd);
         $sth_update->execute($id, $return_number);
         if ($sth_update->err) {
-            print("INFO: id = $id, next_number = $return_number");
+            msg('info', "id = $id, next_number = $return_number");
             sql_die($cmd, $sth_update->err, $sth_update->errstr);
         }
     }
@@ -701,9 +702,9 @@ sub sql_format_datetime {
 
 sub image_object {
     my ($filename) = @_;
-    my $img     = Image::Magick->new;
-    my $err     = $img->Read($filename);
-    my $err_txt = '';
+    my $img        = Image::Magick->new;
+    my $err        = $img->Read($filename);
+    my $err_txt    = '';
     if ($err) {
         my $t = "Cannot read $filename: $err";
         msg('error', $t);
@@ -940,7 +941,7 @@ sub get_meta_data {
 # Store file data for the input picture
 
 sub store_input_data {
-    my ($pid, $in_file) = @_;
+    my ($pid, $in_file, $hashes_ref) = @_;
 
     if ($CONF->debug) {
         dbg("Executing: store_input_data pid:$pid in_file:$in_file");
@@ -950,33 +951,35 @@ sub store_input_data {
         msg('info', "Storing file data for $pid $in_file");
     }
 
-    my ($in_img, $in_err) = image_object($in_file);
-    if ($in_err) {
-        my $cmd = "INSERT INTO pictures_input_index SET ";
-        $cmd .= 'path = ?, ';
-        $cmd .= 'pid = ?, ';
-        $cmd .= 'error = ? ';
-        $cmd .= 'ON DUPLICATE KEY UPDATE ';
-        $cmd .= 'pid = ?, ';
-        $cmd .= 'error = ?, ';
-        $cmd .= 'date_last_maint = NOW()';
-        my $sth_update = $DBH_UPDATE->prepare($cmd);
-        if ($CONF->debug) {
-            dbg(" Executing: $cmd");
-            dbg('error: ' . $in_err);
-            dbg('pid: ' . $pid);
+    if (!$hashes_ref) {
+        my ($in_img, $in_err) = image_object($in_file);
+        if ($in_err) {
+            my $cmd = "INSERT INTO pictures_input_index SET ";
+            $cmd .= 'path = ?, ';
+            $cmd .= 'pid = ?, ';
+            $cmd .= 'error = ? ';
+            $cmd .= 'ON DUPLICATE KEY UPDATE ';
+            $cmd .= 'pid = ?, ';
+            $cmd .= 'error = ?, ';
+            $cmd .= 'date_last_maint = NOW()';
+            my $sth_update = $DBH_UPDATE->prepare($cmd);
+
+            if ($CONF->debug) {
+                dbg(" Executing: $cmd");
+                dbg('error: ' . $in_err);
+                dbg('pid: ' . $pid);
+            }
+            $sth_update->execute($in_file, $pid, $in_err, $pid, $in_err);
+            if ($sth_update->err) {
+                msg('error', "Problem exexuting $cmd");
+                msg('info',  "pid=$pid, in_file=$in_file");
+                sql_die($cmd, $sth_update->err, $sth_update->errstr);
+            }
+            return;
         }
-        $sth_update->execute($in_file, $pid, $in_err, $pid, $in_err);
-        if ($sth_update->err) {
-            msg('error', "Problem exexuting $cmd");
-            msg('info', "pid=$pid, in_file=$in_file");
-            sql_die($cmd, $sth_update->err, $sth_update->errstr);
-        }
-        return;
+        $hashes_ref = image_hashes($in_img);
     }
-    
-    my $hashes_ref        = image_hashes($in_img);
-    my %hashes            = %{$hashes_ref};
+    my %hashes    = %{$hashes_ref};
     my $this_size = -s $in_file;
 
     my $cmd = "INSERT INTO pictures_input_index SET ";
@@ -1010,7 +1013,7 @@ sub store_input_data {
         $hashes{'ahash'}, $hashes{'dhash'},     $hashes{'phash'}
     );
     if ($sth_update->err) {
-        print("INFO: pid = $pid");
+        msg('info', "pid = $pid");
         sql_die($cmd, $sth_update->err, $sth_update->errstr);
     }
 
@@ -1020,9 +1023,77 @@ sub store_input_data {
 # ------------------------------------------------------------------------
 # Store meta data for a picture
 
-sub store_ring_data {
-    my ($pid, $input_path, $ring_path, $pic_lot, $meta_data_ref) = @_;
+sub store_meta_data {
+    my ($pid, $meta_data_ref) = @_;
     my %meta = %{$meta_data_ref};
+
+    if ($CONF->verbose || $CONF->debug) {
+        msg('info', "Storing ring data for $pid");
+    }
+
+    if ($CONF->dumpmeta) {
+        dbg("Input file meta data for $pid");
+        for my $a (sort keys %meta) {
+            msg('DUMPMETA', "meta{$a} = $meta{$a}");
+        }
+    }
+
+    my $cmd = "INSERT INTO pictures_information SET ";
+    $cmd .= 'pid = ?, ';
+    $cmd .= 'camera_date = ?, ';
+    $cmd .= 'picture_date = ?, ';
+    $cmd .= 'camera = ?, ';
+    $cmd .= 'shutter_speed = ?, ';
+    $cmd .= 'fstop = ?, ';
+    $cmd .= 'grade = ?, ';
+    $cmd .= 'public = ?, ';
+    $cmd .= 'date_last_maint = NOW(), ';
+    $cmd .= 'date_added = NOW() ';
+    $cmd .= 'ON DUPLICATE KEY UPDATE ';
+    $cmd .= 'camera_date = ?, ';
+    $cmd .= 'camera = ?, ';
+    $cmd .= 'shutter_speed = ?, ';
+    $cmd .= 'fstop = ?, ';
+    $cmd .= 'date_last_maint = NOW()';
+
+    if ($CONF->debug) {
+        dbg("Executing: $cmd");
+        dbg("pid: $pid");
+        dbg('ring_datetime: ' . $meta{'ring_datetime'});
+        dbg('ring_camera: ' . $meta{'ring_camera'});
+        dbg('ring_shutterspeed: ' . $meta{'ring_shutterspeed'});
+        dbg('ring_fstop: ' . $meta{'ring_fstop'});
+        dbg('default_display_grade: ' . $CONF->default_display_grade);
+        dbg('default_public: ' . $CONF->default_public);
+    }
+
+    my $sth_update = $DBH_UPDATE->prepare($cmd);
+    if ($sth_update->err) {
+        msg('info', "pid = $pid");
+        sql_die($cmd, $sth_update->err, $sth_update->errstr);
+    }
+
+    $sth_update->execute(
+        $pid,                         $meta{'ring_datetime'},
+        $meta{'ring_datetime'},       $meta{'ring_camera'},
+        $meta{'ring_shutterspeed'},   $meta{'ring_fstop'},
+        $CONF->default_display_grade, $CONF->default_public,
+        $meta{'ring_datetime'},       $meta{'ring_camera'},
+        $meta{'ring_shutterspeed'},   $meta{'ring_fstop'},
+    );
+    if ($sth_update->err) {
+        print("INFO: pid = $pid");
+        sql_die($cmd, $sth_update->err, $sth_update->errstr);
+    }
+
+    return;
+}
+
+# ------------------------------------------------------------------------
+# Store file data meta data for image
+
+sub store_ring_data {
+    my ($pid, $input_path, $ring_path, $pic_lot) = @_;
 
     if ($CONF->verbose || $CONF->debug) {
         msg('info', "Storing ring data for $pid");
@@ -1039,29 +1110,15 @@ sub store_ring_data {
         $ring_hashes{'phash'}     = '';
     } else {
         my $ring_hashes_ref = image_hashes($ring_img);
-        %ring_hashes        = %{$ring_hashes_ref};
+        %ring_hashes = %{$ring_hashes_ref};
     }
-    
-    my $ring_size            = -s $ring_path;
 
-    if ($CONF->dumpmeta) {
-        dbg("Input file meta data for $pid");
-        for my $a (sort keys %meta) {
-            msg('DUMPMETA', "meta{$a} = $meta{$a}");
-        }
-    }
+    my $ring_size = -s $ring_path;
 
     my $cmd = "INSERT INTO pictures_information SET ";
     $cmd .= 'pid = ?, ';
     $cmd .= 'source_file = ?, ';
     $cmd .= 'picture_lot = ?, ';
-    $cmd .= 'camera_date = ?, ';
-    $cmd .= 'picture_date = ?, ';
-    $cmd .= 'camera = ?, ';
-    $cmd .= 'shutter_speed = ?, ';
-    $cmd .= 'fstop = ?, ';
-    $cmd .= 'grade = ?, ';
-    $cmd .= 'public = ?, ';
     $cmd .= 'raw_picture_size = ?, ';
     $cmd .= 'raw_signature = ?, ';
     $cmd .= 'raw_ahash = ?, ';
@@ -1072,10 +1129,6 @@ sub store_ring_data {
     $cmd .= 'ON DUPLICATE KEY UPDATE ';
     $cmd .= 'source_file = ?, ';
     $cmd .= 'picture_lot = ?, ';
-    $cmd .= 'camera_date = ?, ';
-    $cmd .= 'camera = ?, ';
-    $cmd .= 'shutter_speed = ?, ';
-    $cmd .= 'fstop = ?, ';
     $cmd .= 'raw_picture_size = ?, ';
     $cmd .= 'raw_signature = ?, ';
     $cmd .= 'raw_ahash = ?, ';
@@ -1088,12 +1141,6 @@ sub store_ring_data {
         dbg("pid: $pid");
         dbg("input_path: $input_path");
         dbg("pic_lot: $pic_lot");
-        dbg('ring_datetime: ' . $meta{'ring_datetime'});
-        dbg('ring_camera: ' . $meta{'ring_camera'});
-        dbg('ring_shutterspeed: ' . $meta{'ring_shutterspeed'});
-        dbg('ring_fstop: ' . $meta{'ring_fstop'});
-        dbg('default_display_grade: ' . $CONF->default_display_grade);
-        dbg('default_public: ' . $CONF->default_public);
         dbg("raw_picture_size: $ring_size");
         dbg('raw_signature = ' . $ring_hashes{'signature'});
         dbg('raw_signature = ' . $ring_hashes{'ahash'});
@@ -1108,19 +1155,14 @@ sub store_ring_data {
     }
 
     $sth_update->execute(
-        $pid,                         $input_path,
-        $pic_lot,                     $meta{'ring_datetime'},
-        $meta{'ring_datetime'},       $meta{'ring_camera'},
-        $meta{'ring_shutterspeed'},   $meta{'ring_fstop'},
-        $CONF->default_display_grade, $CONF->default_public,
-        $ring_size,                   $ring_hashes{'signature'},
-        $ring_hashes{'ahash'},        $ring_hashes{'dhash'},
-        $ring_hashes{'phash'},        $input_path,
-        $pic_lot,                     $meta{'ring_datetime'},
-        $meta{'ring_camera'},         $meta{'ring_shutterspeed'},
-        $meta{'ring_fstop'},          $ring_size,
-        $ring_hashes{'signature'},    $ring_hashes{'ahash'},
-        $ring_hashes{'dhash'},        $ring_hashes{'phash'},
+        $pid,                      $input_path,
+        $pic_lot,                  $ring_size,
+        $ring_hashes{'signature'}, $ring_hashes{'ahash'},
+        $ring_hashes{'dhash'},     $ring_hashes{'phash'},
+        $input_path,               $pic_lot,
+        $ring_size,                $ring_hashes{'signature'},
+        $ring_hashes{'ahash'},     $ring_hashes{'dhash'},
+        $ring_hashes{'phash'}
     );
     if ($sth_update->err) {
         print("INFO: pid = $pid");
@@ -1207,7 +1249,7 @@ sub create_picture {
         $new_pic->Resize(width => $x, height => $y);
         $new_pic->Write($new_path);
     }
-    my $new_size   = -s $new_path;
+    my $new_size = -s $new_path;
 
     my $cmd = 'INSERT INTO picture_details SET ';
     $cmd .= 'size_id = ?, ';

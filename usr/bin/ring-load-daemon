@@ -125,8 +125,9 @@ sub save_file {
 
     # Get the metadata of the new file and store it
     my %new_pic = get_meta_data($pic_file);
-    store_ring_data($pid, $input_path, $pic_file, $pic_lot, \%new_pic);
-    store_input_data($pid, $input_path);
+    store_meta_data($pid, \%new_pic);
+    store_ring_data($pid, $input_path, $pic_file, $pic_lot);
+    store_input_data($pid, $input_path, $hashes_ref);
 
     create_picture($pid, 'raw', $pic_file, \%new_pic);
     queue_action_set($pid, 'SIZE');
@@ -140,7 +141,9 @@ sub save_file {
 
 sub get_directories {
     my @dir_list = ();
-    my $sql = "SELECT * from picture_upload_queue WHERE status = 'PENDING'";
+
+    my $sql = 'SELECT * from picture_upload_queue ';
+    $sql .= "WHERE status = 'PENDING'";
     if ($CONF->debug) {
         dbg($sql);
     }
@@ -175,7 +178,8 @@ sub process_directories {
             'info',
             "Examining files that match *.${type_list} in ${this_dir}"
         );
-        opendir(my $dh, $this_dir) || die "ERROR: problem opening $this_dir\n";
+        opendir(my $dh, $this_dir)
+          || die "ERROR: problem opening $this_dir\n";
         while (readdir $dh) {
             my $f = $_;
             if ($f =~ /(.*?)\.$type_list$/xmsi) {
