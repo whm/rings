@@ -95,7 +95,10 @@ GetOptions(
 );
 
 if ($opt_debug) {
-    print("DEBUG: Debugging started.");
+    $CONF->debug($opt_debug);
+}
+if ($CONF->debug) {
+    dbg("Initialize timer.");
 }
 
 # help the poor souls out
@@ -113,22 +116,22 @@ my $action = shift;
 my $id     = shift;
 
 if ($opt_debug) {
-    print("action = $action\n");
-    print("id = $id\n");
+    dbg("action = $action\n");
+    dbg("id = $id\n");
 }
 
 my %id_list = get_id_list();
 if (!$id_list{$id}) {
-    print("ERROR: unknown ID $id\n");
-    print("INFO: Valid IDs:\n");
+    msg('error', "unknown ID $id");
+    msg('info', 'Valid IDs:');
     for my $i (sort keys %id_list) {
-        print("    $i\n");
+        msg('info', "    $i");
     }
     exit 1;
 }
 my $ring_conf = "/etc/rings/${id}.conf";
 if ($opt_debug) {
-    print("ring_conf = $ring_conf\n");
+    dbg("ring_conf = $ring_conf\n");
 }
 get_config($ring_conf);
 set_display();
@@ -155,19 +158,11 @@ if ($action =~ /^f/xms) {
     exit;
 }
 
-if ($opt_debug) {
-    $CONF->debug($opt_debug);
-}
-if ($CONF->debug) {
-    dbg("Initialize timer.");
-}
-
 my $in_dir;
 if (@ARGV) {
     $in_dir = join(' ', @ARGV);
 } else {
-    print "ERROR: provide at least one directory to scan\n"
-      or die "ERROR: problem writing to STDOUT\n";
+    msg('error', 'At least one directory to scan is required');
     pod2usage(-verbose => 0);
 }
 
@@ -176,8 +171,8 @@ if (-d $this_dir) {
     print "Adding $this_dir to processing queue ...\n";
     queue_upload($this_dir);
 } else {
-    print "$this_dir not a directory ... skipping\n"
-      or die "ERROR: problem writing to STDOUT\n";
+    msg('error', "$this_dir not a directory ... skipping");
+    exit 1;
 }
 
 db_disconnect();

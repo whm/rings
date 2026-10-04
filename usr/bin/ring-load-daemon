@@ -125,7 +125,7 @@ sub save_file {
 
     # Get the metadata of the new file and store it
     my %new_pic = get_meta_data($pic_file);
-    store_ring_data($pid, $input_path, $pic_lot, \%new_pic);
+    store_ring_data($pid, $input_path, $pic_file, $pic_lot, \%new_pic);
     store_input_data($pid, $input_path);
 
     create_picture($pid, 'raw', $pic_file, \%new_pic);

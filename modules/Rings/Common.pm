@@ -52,6 +52,7 @@ BEGIN {
       get_picture_types
       get_pid_list
       image_hashes
+      image_object
       make_picture_path
       msg
       normalize_lot
@@ -695,6 +696,23 @@ sub sql_format_datetime {
 }
 
 # ------------------------------------------------------------------------
+# Return a ImageMagick object given a file path
+#
+
+sub image_object {
+    my ($filename) = @_;
+    my $img     = Image::Magick->new;
+    my $err     = $img->Read($filename);
+    my $err_txt = '';
+    if ($err) {
+        my $t = "Cannot read $filename: $err";
+        msg('error', $t);
+        return $err_txt;
+    }
+    return $img;
+}
+
+# ------------------------------------------------------------------------
 # Generate signature, ahash, dhash, and phash for an image
 #
 # Take a path to an image file and calculate the ImageMagick
@@ -702,18 +720,9 @@ sub sql_format_datetime {
 # as a hash with keys 'signature', 'ahash', 'dhash', and 'phash'.
 
 sub image_hashes {
-    my ($filename) = @_;
+    my ($img) = @_;
 
     my %hashes = ();
-
-    my $img = Image::Magick->new;
-    my $err = $img->Read($filename);
-    if ($err) {
-        my $t = "Cannot read $filename: $err";
-        msg('error', $t);
-        $hashes{'error'} = $t;
-        return \%hashes;
-    }
 
     my $sig_img   = $img->Clone();
     my $ahash_img = $img->Clone();
@@ -928,7 +937,7 @@ sub get_meta_data {
 }
 
 # ------------------------------------------------------------------------
-# Store file data for the source picture
+# Store file data for the input picture
 
 sub store_input_data {
     my ($pid, $in_file) = @_;
@@ -941,32 +950,47 @@ sub store_input_data {
         msg('info', "Storing file data for $pid $in_file");
     }
 
-    my $prefix = $CONF->picture_root;
-
-    my ($a_vol, $a_dirs, $this_base) = File::Spec->splitpath($in_file);
-    my $this_lot
-      = normalize_lot(substr($a_dirs, length($CONF->picture_input_root)));
-
-    my $ft        = File::Type->new();
-    my $this_mime = $ft->mime_type($in_file);
-
-    my $hashes_ref = image_hashes($in_file);
-    my %hashes     = %{$hashes_ref};
-
+    my ($in_img, $in_err) = image_object($in_file);
+    if ($in_err) {
+        my $cmd = "INSERT INTO pictures_input_index SET ";
+        $cmd .= 'path = ?, ';
+        $cmd .= 'pid = ?, ';
+        $cmd .= 'error = ? ';
+        $cmd .= 'ON DUPLICATE KEY UPDATE ';
+        $cmd .= 'pid = ?, ';
+        $cmd .= 'error = ?, ';
+        $cmd .= 'date_last_maint = NOW()';
+        my $sth_update = $DBH_UPDATE->prepare($cmd);
+        if ($CONF->debug) {
+            dbg(" Executing: $cmd");
+            dbg('error: ' . $in_err);
+            dbg('pid: ' . $pid);
+        }
+        $sth_update->execute($in_file, $pid, $in_err, $pid, $in_err);
+        if ($sth_update->err) {
+            msg('error', "Problem exexuting $cmd");
+            msg('info', "pid=$pid, in_file=$in_file");
+            sql_die($cmd, $sth_update->err, $sth_update->errstr);
+        }
+        return;
+    }
+    
+    my $hashes_ref        = image_hashes($in_img);
+    my %hashes            = %{$hashes_ref};
     my $this_size = -s $in_file;
 
-    my $cmd = "INSERT INFO pictures_input_index SET ";
+    my $cmd = "INSERT INTO pictures_input_index SET ";
     $cmd .= 'path = ?, ';
-    $cmd .= 'raw_signature = ?, ';
-    $cmd .= 'raw_ahash = ?, ';
-    $cmd .= 'raw_dhash = ?, ';
-    $cmd .= 'raw_phash = ?, ';
+    $cmd .= 'signature = ?, ';
+    $cmd .= 'ahash = ?, ';
+    $cmd .= 'dhash = ?, ';
+    $cmd .= 'phash = ?, ';
     $cmd .= 'pid = ? ';
     $cmd .= 'ON DUPLICATE KEY UPDATE ';
-    $cmd .= 'raw_signature = ?, ';
-    $cmd .= 'raw_ahash = ?, ';
-    $cmd .= 'raw_dhash = ?, ';
-    $cmd .= 'raw_phash = ?, ';
+    $cmd .= 'signature = ?, ';
+    $cmd .= 'ahash = ?, ';
+    $cmd .= 'dhash = ?, ';
+    $cmd .= 'phash = ?, ';
     $cmd .= 'pid = ?, ';
     $cmd .= 'date_last_maint = NOW()';
     my $sth_update = $DBH_UPDATE->prepare($cmd);
@@ -997,13 +1021,28 @@ sub store_input_data {
 # Store meta data for a picture
 
 sub store_ring_data {
-    my ($pid, $input_path, $pic_lot, $meta_data_ref) = @_;
+    my ($pid, $input_path, $ring_path, $pic_lot, $meta_data_ref) = @_;
+    my %meta = %{$meta_data_ref};
 
     if ($CONF->verbose || $CONF->debug) {
         msg('info', "Storing ring data for $pid");
     }
 
-    my %meta = %{$meta_data_ref};
+    my $img_err;
+    my %ring_hashes;
+    my ($ring_img, $img_err) = image_object($ring_path);
+    if ($img_err) {
+        $ring_hashes{'signature'} = $img_err;
+        $ring_hashes{'error'}     = $img_err;
+        $ring_hashes{'ahash'}     = '';
+        $ring_hashes{'dhash'}     = '';
+        $ring_hashes{'phash'}     = '';
+    } else {
+        my $ring_hashes_ref = image_hashes($ring_img);
+        %ring_hashes        = %{$ring_hashes_ref};
+    }
+    
+    my $ring_size            = -s $ring_path;
 
     if ($CONF->dumpmeta) {
         dbg("Input file meta data for $pid");
@@ -1023,6 +1062,11 @@ sub store_ring_data {
     $cmd .= 'fstop = ?, ';
     $cmd .= 'grade = ?, ';
     $cmd .= 'public = ?, ';
+    $cmd .= 'raw_picture_size = ?, ';
+    $cmd .= 'raw_signature = ?, ';
+    $cmd .= 'raw_ahash = ?, ';
+    $cmd .= 'raw_dhash = ?, ';
+    $cmd .= 'raw_phash = ?, ';
     $cmd .= 'date_last_maint = NOW(), ';
     $cmd .= 'date_added = NOW() ';
     $cmd .= 'ON DUPLICATE KEY UPDATE ';
@@ -1032,6 +1076,11 @@ sub store_ring_data {
     $cmd .= 'camera = ?, ';
     $cmd .= 'shutter_speed = ?, ';
     $cmd .= 'fstop = ?, ';
+    $cmd .= 'raw_picture_size = ?, ';
+    $cmd .= 'raw_signature = ?, ';
+    $cmd .= 'raw_ahash = ?, ';
+    $cmd .= 'raw_dhash = ?, ';
+    $cmd .= 'raw_phash = ?, ';
     $cmd .= 'date_last_maint = NOW()';
 
     if ($CONF->debug) {
@@ -1045,6 +1094,11 @@ sub store_ring_data {
         dbg('ring_fstop: ' . $meta{'ring_fstop'});
         dbg('default_display_grade: ' . $CONF->default_display_grade);
         dbg('default_public: ' . $CONF->default_public);
+        dbg("raw_picture_size: $ring_size");
+        dbg('raw_signature = ' . $ring_hashes{'signature'});
+        dbg('raw_signature = ' . $ring_hashes{'ahash'});
+        dbg('raw_signature = ' . $ring_hashes{'dhash'});
+        dbg('raw_signature = ' . $ring_hashes{'phash'});
     }
 
     my $sth_update = $DBH_UPDATE->prepare($cmd);
@@ -1059,9 +1113,14 @@ sub store_ring_data {
         $meta{'ring_datetime'},       $meta{'ring_camera'},
         $meta{'ring_shutterspeed'},   $meta{'ring_fstop'},
         $CONF->default_display_grade, $CONF->default_public,
-        $input_path,                  $pic_lot,
-        $meta{'ring_datetime'},       $meta{'ring_camera'},
-        $meta{'ring_shutterspeed'},   $meta{'ring_fstop'}
+        $ring_size,                   $ring_hashes{'signature'},
+        $ring_hashes{'ahash'},        $ring_hashes{'dhash'},
+        $ring_hashes{'phash'},        $input_path,
+        $pic_lot,                     $meta{'ring_datetime'},
+        $meta{'ring_camera'},         $meta{'ring_shutterspeed'},
+        $meta{'ring_fstop'},          $ring_size,
+        $ring_hashes{'signature'},    $ring_hashes{'ahash'},
+        $ring_hashes{'dhash'},        $ring_hashes{'phash'},
     );
     if ($sth_update->err) {
         print("INFO: pid = $pid");
@@ -1149,12 +1208,6 @@ sub create_picture {
         $new_pic->Write($new_path);
     }
     my $new_size   = -s $new_path;
-    my $hashes_ref = image_hashes($new_path);
-    my %hashes     = %{$hashes_ref};
-    my $signature  = $hashes{'signature'};
-    if ($CONF->debug) {
-        dbg("signature = $signature");
-    }
 
     my $cmd = 'INSERT INTO picture_details SET ';
     $cmd .= 'size_id = ?, ';
@@ -1165,7 +1218,6 @@ sub create_picture {
     $cmd .= 'height = ?, ';
     $cmd .= 'size = ?, ';
     $cmd .= 'format = ?, ';
-    $cmd .= 'signature = ?, ';
     $cmd .= 'date_last_maint = NOW(), ';
     $cmd .= 'date_added = NOW() ';
     $cmd .= 'ON DUPLICATE KEY UPDATE ';
@@ -1173,7 +1225,6 @@ sub create_picture {
     $cmd .= 'width = ?, ';
     $cmd .= 'height = ?, ';
     $cmd .= 'size = ?, ';
-    $cmd .= 'signature = ?, ';
     $cmd .= 'format = ?, ';
     $cmd .= 'date_last_maint = NOW() ';
     my $sth_update = $DBH_UPDATE->prepare($cmd);
@@ -1183,8 +1234,8 @@ sub create_picture {
     }
     $sth_update->execute(
         $this_size_id, $this_pid, $filename, $mime_type, $width,
-        $height,       $new_size, $format,   $signature, $mime_type,
-        $width,        $height,   $new_size, $signature, $format,
+        $height,       $new_size, $format,   $mime_type, $width,
+        $height,       $new_size, $format
     );
     if ($sth_update->err) {
         print("INFO: pid = $this_pid");
