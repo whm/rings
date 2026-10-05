@@ -229,6 +229,7 @@ if ($opt_manual) {
 my %id_list = ();
 if ($opt_id) {
     $opt_oneshot = 1;
+    check_ring_id($opt_id);
     $id_list{$opt_id} = 1;
 } else {
     %id_list = get_id_list();

@@ -108,24 +108,8 @@ if ($opt_help) {
 my $action = shift;
 my $id     = shift;
 
-if ($opt_debug) {
-    dbg("action = $action\n");
-    dbg("id = $id\n");
-}
-
-my %id_list = get_id_list();
-if (!$id_list{$id}) {
-    msg('error', "unknown ID $id");
-    msg('info',  'Valid IDs:');
-    for my $i (sort keys %id_list) {
-        msg('info', "    $i");
-    }
-    exit 1;
-}
+check_ring_id($id);
 my $ring_conf = "/etc/rings/${id}.conf";
-if ($opt_debug) {
-    dbg("ring_conf = $ring_conf\n");
-}
 get_config($ring_conf);
 set_display();
 

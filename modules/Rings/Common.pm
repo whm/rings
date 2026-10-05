@@ -38,6 +38,7 @@ BEGIN {
       dbg
       check_dir_upload
       check_picture_size
+      check_ring_id
       create_picture_dirs
       create_picture
       dup_check_lot
@@ -1374,28 +1375,33 @@ sub create_picture_dirs {
 sub check_dir_upload {
     my ($this_dir) = @_;
 
-    my $upload = 0;
+    my $upload   = 0;
+    my $test_lot = normalize_lot($this_dir);
 
     my $sel = 'SELECT DISTINCT picture_lot FROM pictures_information ';
     $sel .= 'WHERE picture_lot LIKE ?';
     my $sth = $DBH->prepare($sel);
     if ($CONF->debug) {
         dbg($sel);
-        dbg("this_dir = $this_dir");
+        dbg("test_lot = $this_dir");
     }
-    $sth->execute("%$this_dir");
+    $sth->execute("%$test_lot");
     if ($sth->err) {
         print("INFO: this_dir = $this_dir\n");
         sql_die($sel, $sth->err, $sth->errstr);
     }
     while (my $row = $sth->fetchrow_hashref) {
+        if ($$CONF->debug) {
+            dbg("Lot '%$test_lot' found in pictures_information table");
+        }
         $upload = 1;
         return $upload;
     }
 
     if (!$upload) {
         my $sel = 'SELECT DISTINCT path FROM picture_upload_queue ';
-        $sel .= 'WHERE path LIKE ?';
+        $sel .= 'WHERE path LIKE ? ';
+        $sel .= 'AND status != "ERROR"';
         my $sth = $DBH->prepare($sel);
         if ($CONF->debug) {
             dbg($sel);
@@ -1407,6 +1413,9 @@ sub check_dir_upload {
             sql_die($sel, $sth->err, $sth->errstr);
         }
         while (my $row = $sth->fetchrow_hashref) {
+            if ($CONF->debug) {
+                dbg("Dir %$this_dir found in pictures_upload_queue table");
+            }
             $upload = 1;
             return $upload;
         }
@@ -1436,6 +1445,28 @@ sub check_picture_size {
         $size_found++;
     }
     return $size_found;
+}
+
+# ------------------------------------------------------------------------
+# check the ring id
+#
+# This is most often used before the configuration file is
+# read and thus cannot use output routines like msg or dbg.
+
+sub check_ring_id {
+    my ($id) = @_;
+
+    my %id_list = get_id_list();
+    if (!$id_list{$id}) {
+        print("ERROR: unknown ID $id\n");
+        print("INFO: Valid IDs:\n");
+        for my $i (sort keys %id_list) {
+            print("INFO:   $i\n");
+        }
+        exit 1;
+    }
+
+    return;
 }
 
 # ------------------------------------------------------------------------
