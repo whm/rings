@@ -90,137 +90,6 @@ sub get_path_list {
 }
 
 # ------------------------------------------------------------------------
-# Generate signature, ahash, dhash, and phash for an image
-
-sub generate_hashes {
-    my ($filename) = @_;
-
-    my %hashes = ();
-
-    my $img = Image::Magick->new;
-    my $err = $img->Read($filename);
-    if ($err) {
-        my $t = "Cannot read $filename: $err";
-        msg('error', $t);
-        $hashes{'error'} = $t;
-        return \%hashes;
-    }
-
-    my $sig_img   = $img->Clone();
-    my $ahash_img = $img->Clone();
-    my $dhash_img = $img->Clone();
-    my $phash_img = $img->Clone();
-
-    $ahash_img->Set(colorspace => 'Gray');
-    $ahash_img->Resize(width => 8, height => 8);
-
-    $dhash_img->Set(colorspace => 'Gray');
-    $dhash_img->Resize(width => 9, height => 8);
-
-    $phash_img->Set(colorspace => 'Gray');
-    $phash_img->Resize(width => 32, height => 32);
-
-    my @pixels;
-
-    # Set signature
-    $hashes{'signature'} = $sig_img->Get('signature');
-
-    # Set ahash
-    @pixels = ();
-    for my $y (0 .. 7) {
-        for my $x (0 .. 7) {
-            my @p = $ahash_img->GetPixel(x => $x, y => $y);
-            push @pixels, $p[0];
-        }
-    }
-
-    my $average = 0;
-    $average += $_ for @pixels;
-    $average /= @pixels;
-
-    my $ahash = 0;
-    for my $p (@pixels) {
-        $ahash <<= 1;
-        $ahash |= ($p >= $average) ? 1 : 0;
-    }
-    undef $img;
-    $hashes{'ahash'} = sprintf("%016x", $ahash);
-
-    # set dhash
-    my $dhash = 0;
-    for my $y (0 .. 7) {
-        for my $x (0 .. 7) {
-
-            my @p1 = $dhash_img->GetPixel(x => $x,     y => $y);
-            my @p2 = $dhash_img->GetPixel(x => $x + 1, y => $y);
-
-            $dhash <<= 1;
-            $dhash |= ($p1[0] > $p2[0]) ? 1 : 0;
-        }
-    }
-    undef $img;
-    $hashes{'dhash'} = sprintf("%016x", $dhash);
-
-    # set phash
-
-    # Get the 32x32 pixel values.
-    @pixels = ();
-    for my $y (0 .. 31) {
-        for my $x (0 .. 31) {
-            my @p = $phash_img->GetPixel(x => $x, y => $y);
-            push @pixels, $p[0];
-        }
-    }
-
-    # Calculate the 2-D DCT.
-    my @dct;
-    for my $u (0 .. 31) {
-        for my $v (0 .. 31) {
-            my $sum = 0;
-            for my $x (0 .. 31) {
-                for my $y (0 .. 31) {
-                    $sum
-                      += $pixels[$y * 32 + $x] *
-                      cos((2 * $x + 1) * $u * 3.141592653589793 / 64) *
-                      cos((2 * $y + 1) * $v * 3.141592653589793 / 64);
-                }
-            }
-
-            my $cu = ($u == 0) ? 1 / sqrt(2) : 1;
-            my $cv = ($v == 0) ? 1 / sqrt(2) : 1;
-
-            $dct[$u * 32 + $v] = 0.25 * $cu * $cv * $sum;
-        }
-    }
-
-    # Take the upper-left 8x8 DCT coefficients.
-    # Skip [0,0], which represents the overall brightness.
-    my @low;
-
-    for my $u (0 .. 7) {
-        for my $v (0 .. 7) {
-            next if $u == 0 && $v == 0;
-            push @low, $dct[$u * 32 + $v];
-        }
-    }
-
-    # Median of the low-frequency coefficients.
-    my @sorted = sort { $a <=> $b } @low;
-    my $median = $sorted[@sorted / 2];
-
-    # Construct the 64-bit hash.
-    my $phash = 0;
-
-    for my $value (@low) {
-        $phash <<= 1;
-        $phash |= ($value > $median) ? 1 : 0;
-    }
-    $hashes{'phash'} = sprintf "%016x\n", $phash;
-
-    return \%hashes;
-}
-
-# ------------------------------------------------------------------------
 # Store the signature and hashes
 
 sub set_hashes {
@@ -396,7 +265,8 @@ for my $d (sort @{$dirs_ref}) {
                 next;
             }
         }
-        my $hashes_ref = generate_hashes($p);
+        my $img_obj    = image_object($p);
+        my $hashes_ref = image_hashes($img_obj);
         my %hashes     = %{$hashes_ref};
         if ($hashes{'error'}) {
             set_error($p, $hashes{'error'});
