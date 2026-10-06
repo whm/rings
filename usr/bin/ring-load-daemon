@@ -93,7 +93,11 @@ sub save_file {
     }
 
     # Check for duplicate picture
-    my $hashes_ref   = image_hashes($input_path);
+    my ($in_img, $in_err) = image_object($input_path);
+    if ($in_err) {
+        return $in_err;
+    }
+    my $hashes_ref   = image_hashes($in_img);
     my %hashes       = %{$hashes_ref};
     my $in_signature = $hashes{'signature'};
     if (!$in_signature) {

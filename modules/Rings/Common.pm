@@ -955,7 +955,7 @@ sub store_input_data {
     if (!$hashes_ref) {
         my ($in_img, $in_err) = image_object($in_file);
         if ($in_err) {
-            my $cmd = "INSERT INTO pictures_input_index SET ";
+            my $cmd = "INSERT INTO picture_input_index SET ";
             $cmd .= 'path = ?, ';
             $cmd .= 'pid = ?, ';
             $cmd .= 'error = ? ';
@@ -983,7 +983,7 @@ sub store_input_data {
     my %hashes    = %{$hashes_ref};
     my $this_size = -s $in_file;
 
-    my $cmd = "INSERT INTO pictures_input_index SET ";
+    my $cmd = "INSERT INTO picture_input_index SET ";
     $cmd .= 'path = ?, ';
     $cmd .= 'signature = ?, ';
     $cmd .= 'ahash = ?, ';
@@ -1009,9 +1009,10 @@ sub store_input_data {
         dbg('pid: ' . $pid);
     }
     $sth_update->execute(
-        $in_file,         $hashes{'signature'}, $hashes{'ahash'},
-        $hashes{'dhash'}, $hashes{'phash'},     $hashes{'signature'},
-        $hashes{'ahash'}, $hashes{'dhash'},     $hashes{'phash'}
+        $in_file,             $hashes{'signature'}, $hashes{'ahash'},
+        $hashes{'dhash'},     $hashes{'phash'},     $pid,
+        $hashes{'signature'}, $hashes{'ahash'},     $hashes{'dhash'},
+        $hashes{'phash'},     $pid
     );
     if ($sth_update->err) {
         msg('info', "pid = $pid");
@@ -1391,7 +1392,7 @@ sub check_dir_upload {
         sql_die($sel, $sth->err, $sth->errstr);
     }
     while (my $row = $sth->fetchrow_hashref) {
-        if ($$CONF->debug) {
+        if ($CONF->debug) {
             dbg("Lot '%$test_lot' found in pictures_information table");
         }
         $upload = 1;
