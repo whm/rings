@@ -114,10 +114,11 @@ sub read_and_update {
             last;
         }
 
-        my $hashes_ref = image_hashes($ring_path);
+        my $img_obj    = image_object($ring_path);
+        my $hashes_ref = image_hashes($img_obj);
         my %hashes     = %{$hashes_ref};
 
-        my $sql = 'UPDATE pictureS_information SET';
+        my $sql = 'UPDATE pictures_information SET';
         $sql .= ' signature = ?,';
         $sql .= ' ahash = ?,';
         $sql .= ' dhash = ?,';
