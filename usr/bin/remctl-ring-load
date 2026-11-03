@@ -5,22 +5,6 @@
 # Written by Bill MacAllister <bill@ca-zephyr.org>
 # Copyright (c) 2024 Bill MacAllister <bill@ca-zephyr.org>
 
-function help_em {
-    echo "Usage: ring-load <action> <id> [<options>]"
-    exit 1
-}
-
-if [ "$1" = "" ]
-then
-    echo "ERROR: action is required"
-    help_em
-fi
-if [ "$2" = "" ]
-then
-    echo "ERROR: ring id is required"
-    help_em
-fi
-
 RINGKEY="/etc/rings/service-ring-${2}.keytab"
 if [ -e $RINGKEY ]
 then
@@ -52,6 +36,10 @@ remctl-ring-load - Wrapper script for ring-load
 This script is a wrapper for the ring-load script that provides
 an AFS token if the keytab /etc/rings/service-<ring_id>.keytab
 exists.
+
+=head1 SET ALSO
+
+ring-load
 
 =head1 AUTHOR
 
