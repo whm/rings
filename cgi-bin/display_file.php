@@ -38,7 +38,8 @@ require ('inc_db_connect.php');
 
 $sel = "SELECT picture_table, side_id ";
 $sel .= "FROM picture_sizes ";
-$sel .= "WHERE description = 'small' ";
+$sel .= "ORDER BY max_height DESC ";
+$sel .= "LIMIT 0,1 ";
 $result = $DBH->query ($sel);
 if ($result) {
     if ($row = $result->fetch_array(MYSQLI_ASSOC)) {
@@ -46,7 +47,7 @@ if ($result) {
         $this_size_id = $row['size_id'];
     }
 } else {
-    $msg = "Picture size row not found for 'small'";
+    $msg = "Picture size table appears to be empty";
     sys_err($msg);
     error_pic($msg);
 }
