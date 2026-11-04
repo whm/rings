@@ -1,3 +1,12 @@
+picture-rings (3.37) unstable; urgency=medium
+
+  * Add the script ring-set-link to examine raw and input hashes and
+    create missing links between pictures_information and
+    picture_input_index tables.
+  * Update POD in the ring-set-* scripts.
+
+ -- Bill MacAllister <bill@ca-zephyr.org>  Wed, 04 Nov 2026 22:30:49 +0000
+
 picture-rings (3.36) unstable; urgency=medium
 
   * Updates to ring-set-db to update the pictures_information

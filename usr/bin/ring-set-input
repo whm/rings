@@ -2,7 +2,8 @@
 # -------------------------------------------------------------------
 # Copyright (c) 2026, Bill MacAllister <bill@ca-zephyr.org>
 # File: ring-set-input
-# Description: Store input images separately from picture metadata
+# Description: Scan the Rings input images and create a signature
+# and hashes for input files.
 
 use strict;
 use DBI;
@@ -294,9 +295,8 @@ ring-set-input [<ring_id>] [--id=<ring id>] [--progress=int]
 
 =head1 DESCRIPTION
 
-Process the input directories for a images in the ring input
-directory storing the ahash, dhash, and ImageMagick signature
-in the picture_input_index table.
+Read the ring input directory storing the ahash, dhash, and
+ImageMagick signature in the picture_input_index table.
 
 =head1 OPTIONS AND ARGUMENTS
 
@@ -321,7 +321,7 @@ the input directories.
 
 By default index entries are updated only for those paths that
 do not have an index entry.  By specifying --force all paths
-will have signatures generated and stored.
+will have their signatures and hashes generated and stored.
 
 =item --progress=<int>
 

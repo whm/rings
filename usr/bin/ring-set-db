@@ -2,7 +2,8 @@
 # -------------------------------------------------------------------
 # Copyright (c) 2026, Bill MacAllister <bill@ca-zephyr.org>
 # File: ring-set-db
-# Description: Update rings entries to ensure consistency
+# Description: Update signature and hashes in the Rings database from
+# the raw files store in the Rings application.
 
 use strict;
 use DBI;
@@ -333,16 +334,16 @@ rings gallery.
 
 =head1 SYNOPSIS
 
-ring-set-db [<ring_id>] [--id=<ring id>] [--start=<int>]
-[--end=<int>] [--update] [--progress=int] [--signature] [--debug]
+ring-set-db [<ring_id>] [--id=<ring id>] [--short] [--start=<int>]
+[--end=<int>] [--confirm] [--progress=int] [--short] [--debug]
 [--help] [--manual]
 
 
 =head1 DESCRIPTION
 
-Set information from the raw image file copied into the rings
-gallery.  The ImageMagick signature, the ahash, the dhash, and
-the phash are set.
+Update the signature and hashes from the raw image file copied into
+the rings gallery.  The ImageMagick signature, the ahash, the dhash,
+and the phash are set.
 
 =head1 OPTIONS AND ARGUMENTS
 
@@ -376,12 +377,12 @@ Display the ring lots in the database.
 
 Display progress every <int> entries processed.
 
-=item --signature
+=item --short 
 
-Update raw_signatures in the database that do not match the values
-derived from the files.
+Select entries that have either a missing ahash or a signature that is
+less than 64 charachers long.
 
-=item --update
+=item --confirm
 
 Actually load the data into the rings database.
 
@@ -398,6 +399,11 @@ Displays more complete help text.
 Turns on debugging displays.
 
 =back
+
+=head1 SEE ALSO
+
+ring-set-input
+ring-set-link
 
 =head1 AUTHOR
 

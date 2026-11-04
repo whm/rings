@@ -1,0 +1,449 @@
+#!/usr/bin/perl
+# -------------------------------------------------------------------
+# Copyright (c) 2026, Bill MacAllister <bill@ca-zephyr.org>
+# File: ring-set-link
+# Description: Create links between entries in the pictures_informaton
+#   table and the picture_input_index table.
+
+use strict;
+use DBI;
+use Getopt::Long;
+use Image::ExifTool 'ImageInfo';
+use Image::Magick;
+use Pod::Usage;
+use Rings::Common;
+
+my $opt_confirm;
+my $opt_debug;
+my $opt_end;
+my $opt_findlot;
+my $opt_help;
+my $opt_id;
+my $opt_limit = 1;
+my $opt_lot;
+my $opt_manual;
+my $opt_progress = 5;
+my $opt_start;
+
+##############################################################################
+# Subroutines
+##############################################################################
+
+# ------------------------------------------------
+# return regex target string with all files types supported
+
+sub get_file_regex {
+    my $type_list = '';
+    my $or        = '(';
+    my @types     = get_ring_types();
+    for my $t (@types) {
+        $type_list .= $or . $t;
+        $or = '|';
+    }
+    if ($or eq '|') {
+        $type_list .= ')';
+    }
+    return $type_list;
+}
+
+# ------------------------------------------------
+# return a file from a list of supported types
+
+sub get_file_path {
+    my ($path)    = @_;
+    my $type_list = get_file_regex();
+    my $glob_path = "$path*";
+    my @file_list = glob($glob_path);
+    for my $f (@file_list) {
+        if ($f =~ /[.]$type_list$/xmsi) {
+            return $f;
+        }
+    }
+    return;
+}
+
+# ------------------------------------------------
+# Display the lots in the rings database
+
+sub show_lot_list {
+    my ($lot) = @_;
+    my $sel = 'SELECT DISTINCT picture_lot FROM pictures_information';
+    $sel .= ' WHERE LENGTH(raw_signature) < 64';
+    $sel .= ' OR raw_ahash IS NULL';
+    $sel .= ' OR raw_dhash IS NULL';
+    $sel .= ' OR raw_phash IS NULL';
+    if ($lot) {
+        $sel .= ' OR picture_lot like "%' . $lot . '%"';
+    }
+    dbg($sel) if $CONF->debug;
+    my $sth = $DBH->prepare($sel);
+    $sth->execute();
+    if ($sth->err) {
+        sql_die($sel, $sth->err, $sth->errstr);
+    }
+    while (my $row = $sth->fetchrow_hashref('NAME_lc')) {
+        print('  ' . $row->{picture_lot} . "\n");
+    }
+    return;
+}
+
+# ------------------------------------------------
+# Generate hamming comparison values
+
+sub get_hamming {
+    my ($a, $b) = @_;
+
+    my $x     = hex($a) ^ hex($b);
+    my $count = 0;
+
+    while ($x) {
+        ++$count;
+        $x &= $x - 1;
+    }
+
+    return $count;
+}
+
+# ------------------------------------------------
+# Update both pictures_input_index and picture_input_index
+
+sub update_links {
+    my ($pid, $lot, $path) = @_;
+
+    my $action;
+    if ($opt_confirm) {
+        $action = 'updating';
+    } else {
+        $action = 'proposing';
+    }
+
+    my $picRoot   = $CONF->picture_root;
+    my $inRoot    = $CONF->picture_input_root;
+    my $this_file = $path;
+    $this_file =~ s/^$picRoot//xms;
+    $this_file =~ s/^$inRoot//xms;
+    $this_file =~ s/^\///xms;
+    $this_file =~ s/^$lot//xms;
+    $this_file =~ s/^\///xms;
+
+    my $sql = 'UPDATE pictures_information SET';
+    $sql .= ' source_file = ?,';
+    $sql .= ' file_name = ?,';
+    $sql .= ' date_last_maint = NOW() ';
+    $sql .= ' WHERE pid = ?';
+    if ($opt_confirm) {
+        my $sth = $DBH->prepare($sql);
+        $sth->execute($path, $this_file, $pid);
+        if ($sth->err) {
+            sql_die($sql, $sth->err, $sth->errstr);
+        }
+    }
+    msg($action, "Update pictures_information file_name=$this_file");
+    msg($action, "Update pictures_information path=$path");
+
+    my $sql = 'UPDATE picture_input_index SET';
+    $sql .= ' pid = ?,';
+    $sql .= ' date_last_maint = NOW() ';
+    $sql .= ' WHERE path = ?';
+    if ($opt_confirm) {
+        my $sth = $DBH->prepare($sql);
+        $sth->execute($pid, $path);
+        if ($sth->err) {
+            sql_die($sql, $sth->err, $sth->errstr);
+        }
+    }
+    msg($action, "Update picture_input_index pid=$pid");
+
+    return;
+}
+
+# ------------------------------------------------
+# Scan inputs for matches
+
+sub scan_inputs {
+    my ($pid, $lot, $raw_ahash, $raw_dhash) = @_;
+
+    my $sel = 'SELECT path,';
+    $sel .= ' ahash,';
+    $sel .= ' dhash,';
+    $sel .= ' phash';
+    $sel .= ' FROM picture_input_index';
+    $sel .= ' WHERE pid IS NULL';
+
+    if ($opt_debug) {
+        dbg($sel);
+    }
+
+    my $sth = $DBH->prepare($sel);
+    $sth->execute();
+    if ($sth->err) {
+        sql_die($sel, $sth->err, $sth->errstr);
+    }
+
+    msg('info', $pid);
+    while (my $row = $sth->fetchrow_hashref) {
+        my $path      = $row->{path};
+        my $idx_ahash = $row->{ahash};
+        my $idx_dhash = $row->{dhash};
+        my $idx_phash = $row->{phash};
+        my $ahash_cnt = get_hamming($raw_ahash, $idx_ahash);
+        my $dhash_cnt = get_hamming($raw_dhash, $idx_dhash);
+        if ($ahash_cnt < $opt_limit || $dhash_cnt < $opt_limit) {
+            msg('info', $path);
+            msg('info', "ahash distance: $ahash_cnt");
+            msg('info', "dhash distance: $dhash_cnt");
+            update_links($pid, $lot, $path);
+        }
+    }
+
+    return;
+}
+
+# ------------------------------------------------
+# process the files
+
+sub read_and_update {
+    my ($pid) = @_;
+
+    my $type_list = get_file_regex();
+
+    my $sel = 'SELECT info.picture_lot,';
+    $sel .= ' info.raw_signature,';
+    $sel .= ' info.raw_ahash,';
+    $sel .= ' info.raw_dhash,';
+    $sel .= ' info.raw_phash';
+    $sel .= ' FROM pictures_information info';
+    $sel .= ' LEFT OUTER JOIN picture_input_index idx';
+    $sel .= ' ON (info.pid = idx.pid)';
+    $sel .= ' WHERE info.pid = ?';
+    $sel .= ' AND idx.pid IS NULL';
+
+    if ($opt_debug) {
+        dbg($sel);
+    }
+
+    my $sth = $DBH->prepare($sel);
+    $sth->execute($pid);
+    if ($sth->err) {
+        sql_die($sel, $sth->err, $sth->errstr);
+    }
+    while (my $row = $sth->fetchrow_hashref) {
+        scan_inputs(
+            $pid, $row->{picture_lot}, $row->{raw_ahash},
+            $row->{raw_dhash}
+        );
+    }
+
+    return;
+}
+
+##############################################################################
+# Main Routine
+##############################################################################
+
+print ">>> ring-set-link\n";
+
+# -- get options
+GetOptions(
+    'confirm'    => \$opt_confirm,
+    'debug'      => \$opt_debug,
+    'end=i'      => \$opt_end,
+    'findlot'    => \$opt_findlot,
+    'help'       => \$opt_help,
+    'id=s'       => \$opt_id,
+    'limit=i'    => \$opt_limit,
+    'lot=s'      => \$opt_lot,
+    'manual'     => \$opt_manual,
+    'progress=i' => \$opt_progress,
+    'start=i'    => \$opt_start
+);
+
+# help the poor souls out
+if ($opt_help) {
+    pod2usage(-verbose => 0);
+}
+if ($opt_manual) {
+    pod2usage(-verbose => 2);
+}
+
+my $id = '';
+if ($opt_id) {
+    $id = $opt_id;
+} elsif (scalar(@ARGV) > 0) {
+    $id = shift;
+}
+my %id_list = get_id_list();
+if (!$id_list{$id}) {
+    print("ERROR: unknown ID $id\n");
+    print("INFO: Valid IDs:\n");
+    for my $i (sort keys %id_list) {
+        print("    $i\n");
+    }
+    exit 1;
+}
+
+my $ring_conf = "/etc/rings/${id}.conf";
+if ($opt_debug) {
+    print("ring_conf = $ring_conf\n");
+}
+get_config($ring_conf);
+if ($opt_debug) {
+    $CONF->debug($opt_debug);
+}
+if ($CONF->debug) {
+    dbg("Initialize timer.");
+}
+
+db_connect();
+
+if ($opt_findlot) {
+    show_lot_list($opt_lot);
+    exit;
+}
+
+# Validate input
+#  If a start is given there must be an end
+#  At least a start-end or lot must be given
+if (!$opt_end && !$opt_start && !$opt_lot) {
+    print("ERROR: start-end or lot must be specified\n");
+    pod2usage(-verbose => 0);
+}
+if (($opt_start && !$opt_end) || (!$opt_start && $opt_end)) {
+    print("ERROR: both start and end must be specified\n");
+    pod2usage(-verbose => 0);
+}
+
+my @pid_list = ();
+@pid_list = get_pid_list($opt_lot, $opt_start, $opt_end);
+
+my $cnt          = 0;
+my $cnt_progress = 0;
+my $cnt_total    = scalar(@pid_list);
+for my $pid (@pid_list) {
+    if ($cnt_progress >= $opt_progress) {
+        print("\n");
+        msg('info', "Progress: $cnt/$cnt_total");
+        $cnt_progress = 0;
+    }
+    $cnt++;
+    $cnt_progress++;
+    print("\n");
+    print("Processing picture $pid\n");
+    read_and_update($pid);
+}
+
+exit;
+
+__END__
+
+=head1 NAME
+
+ring-set-link - Create links rings db and input files
+
+
+=head1 SYNOPSIS
+
+ring-set-link [<ring_id>] [--id=<ring id>] [--findlot] [--start=<int>]
+[--end=<int>] [--lot=<lot>] [--limit=i] [--progress=int] [--confirm]
+[--debug] [--help] [--manual]
+
+
+=head1 DESCRIPTION
+
+For each entry in the pictures_information table that does not have a link to
+an entry in the picture_input_index table use the hash values of the raw image
+in the Rings gallery to the hash values in the Rings input directory.  When
+a match is found display, or optionally update, the source_file, file_name fields
+in the pictures_information table and the pid field in the picture_input_index
+table.
+
+This assumes that the hashs have been calculated and stored in the pictures_information
+and picture_input_tables.  Historically the calculations to generate the hash
+values were not performed.  The values can be set using the ring-set-input and
+ring-set-db scripts.
+
+=head1 OPTIONS AND ARGUMENTS
+
+=over 4
+
+=item --id=<ring id>
+
+The ring id to process.  Required if the ring identifier is not
+specified as the first argument on the command line.
+
+=item --start=int
+
+The picture id to start processing pictures_information entries.
+Required.
+
+=item --end=int
+
+The picture id to end processing pictures_informatation entries.
+If not specified then set the ending picture id to the starting
+picture id.
+
+=item --lot=<picture lot>
+
+The lot for the picture to be examined for duplicates.
+
+=item --limit=i
+
+The hamming limit to be used when comparing hash values to select
+links to be created.  Any hamming value less than this value will
+result in an update of the source_file and file_name fields in the
+pictures_information table and the pid field in the
+picture_input_index table.
+
+Note, this script makes no attempt to ensure that there is a one to
+one match between the raw entry and the input entry.  If there are
+multiple matches the first match will overwrite the previous match.
+
+=item --findlot
+
+Print a list of all of the lots in the Rings database.
+
+=item --progress=<int>
+
+Display progress every <int> entries processed.
+
+=item --confirm
+
+Actually load the data into the rings database.  The default is to display
+the actions without performing any updates.
+
+=item --help
+
+Displays help text.
+
+=item --manual
+
+Displays more complete help text.
+
+=item --debug
+
+Turns on debugging displays.
+
+=back
+
+=head1 SEE ALSO
+
+ring-set-db
+ring-set-input
+
+=head1 AUTHOR
+
+Bill MacAllister <bill@ca-zephyr.org>
+
+=head1 COPYRIGHT AND LICENSE
+
+Copyright (C) 2026, Bill MacAllister <bill@ca-zephyr.org>.
+
+This code is free software; you can redistribute it and/or modify it
+under the same terms as Perl. For more details, see the full
+text of the at https://opensource.org/licenses/Artistic-2.0.
+
+This program is distributed in the hope that it will be
+useful, but without any warranty; without even the implied
+warranty of merchantability or fitness for a particular purpose.
+
+=cut
