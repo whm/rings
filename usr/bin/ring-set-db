@@ -21,6 +21,7 @@ my $opt_id;
 my $opt_lot;
 my $opt_manual;
 my $opt_progress = 5;
+my $opt_short;
 my $opt_start;
 
 ##############################################################################
@@ -65,13 +66,16 @@ sub get_file_path {
 
 sub show_lot_list {
     my ($lot) = @_;
-    my $sel = 'SELECT DISTINCT picture_lot FROM pictures_information ';
-    my $sth;
+    my $sel = 'SELECT DISTINCT picture_lot FROM pictures_information';
+    $sel .= ' WHERE LENGTH(raw_signature) < 64';
+    $sel .= ' OR raw_ahash IS NULL';
+    $sel .= ' OR raw_dhash IS NULL';
+    $sel .= ' OR raw_phash IS NULL';
     if ($lot) {
-        $sel .= 'WHERE picture_lot like "%' . $lot . '%"';
+        $sel .= ' OR picture_lot like "%' . $lot . '%"';
     }
     dbg($sel) if $CONF->debug;
-    $sth = $DBH->prepare($sel);
+    my $sth = $DBH->prepare($sel);
     $sth->execute();
     if ($sth->err) {
         sql_die($sel, $sth->err, $sth->errstr);
@@ -83,6 +87,57 @@ sub show_lot_list {
 }
 
 # ------------------------------------------------
+# set a list of pids without an ahash or a short signature
+
+sub get_short_list {
+    my ($lot) = @_;
+
+    my @pid_list = ();
+
+    my $m = "--lot=$lot";
+    dbg($m) if $CONF->debug;
+
+    my $end;
+    if ($opt_start && $opt_end < $opt_start) {
+        $end = $opt_start;
+    } else {
+        $end = $opt_end;
+    }
+
+    my $sel = 'SELECT pid FROM pictures_information ';
+    $sel .= 'WHERE (LENGTH(raw_signature) < 64 ';
+    $sel .= 'OR raw_ahash IS NULL) ';
+    my $sth;
+    if ($opt_start && $lot) {
+        $sel .= 'AND pid>=? AND pid<=? AND picture_lot=? ';
+        dbg($sel) if $CONF->debug;
+        $sth = $DBH->prepare($sel);
+        $sth->execute($opt_start, $end, $lot);
+    } elsif ($opt_start) {
+        $sel .= 'AND pid>=? AND pid<=? ';
+        dbg($sel) if $CONF->debug;
+        $sth = $DBH->prepare($sel);
+        $sth->execute($opt_start, $end);
+    } elsif ($lot) {
+        $sel .= 'WHERE picture_lot=? ';
+        dbg($sel) if $CONF->debug;
+        $sth = $DBH->prepare($sel);
+        $sth->execute($lot);
+    } else {
+        msg('fatal', 'Invalid selection for pid list');
+    }
+    if ($sth->err) {
+        msg('info', $m);
+        sql_die($sel, $sth->err, $sth->errstr);
+    }
+
+    while (my $row = $sth->fetchrow_hashref('NAME_lc')) {
+        push @pid_list, $row->{pid};
+    }
+    return @pid_list;
+}
+
+# ------------------------------------------------
 # process the files
 
 sub read_and_update {
@@ -90,7 +145,11 @@ sub read_and_update {
 
     my $type_list = get_file_regex();
 
-    my $sel = 'SELECT picture_lot';
+    my $sel = 'SELECT picture_lot,';
+    $sel .= ' raw_signature,';
+    $sel .= ' raw_ahash,';
+    $sel .= ' raw_dhash,';
+    $sel .= ' raw_phash';
     $sel .= ' FROM pictures_information';
     $sel .= ' WHERE pid = ?';
 
@@ -118,11 +177,20 @@ sub read_and_update {
         my $hashes_ref = image_hashes($img_obj);
         my %hashes     = %{$hashes_ref};
 
+        if (   $row->{raw_signature} eq $hashes{'signature'}
+            && $row->{raw_ahash} eq $hashes{'ahash'}
+            && $row->{raw_dhash} eq $hashes{'dhash'}
+            && $row->{raw_phash} eq $hashes{'phash'})
+        {
+            msg('info', "Skipping $pid no update required");
+            next;
+        }
+
         my $sql = 'UPDATE pictures_information SET';
-        $sql .= ' signature = ?,';
-        $sql .= ' ahash = ?,';
-        $sql .= ' dhash = ?,';
-        $sql .= ' phash = ?,';
+        $sql .= ' raw_signature = ?,';
+        $sql .= ' raw_ahash = ?,';
+        $sql .= ' raw_dhash = ?,';
+        $sql .= ' raw_phash = ?,';
         $sql .= ' date_last_maint = NOW() ';
         $sql .= ' WHERE pid = ?';
 
@@ -139,16 +207,16 @@ sub read_and_update {
                 sql_die($sql, $sth->err, $sth->errstr);
             }
             msg('info', "For $pid $ring_path");
-            msg('info', "  Setting signature: $hashes{'signature'}");
-            msg('info', "  Setting ahash:     $hashes{'ahash'}");
-            msg('info', "  Setting dhash:     $hashes{'dhash'}");
-            msg('info', "  Setting phash:     $hashes{'phash'}");
+            msg('info', "  Setting raw_signature: $hashes{'signature'}");
+            msg('info', "  Setting raw_ahash:     $hashes{'ahash'}");
+            msg('info', "  Setting raw_dhash:     $hashes{'dhash'}");
+            msg('info', "  Setting raw_phash:     $hashes{'phash'}");
         } else {
             msg('proposing', "For $pid $ring_path");
-            msg('info',      "  Setting signature: $hashes{'signature'}");
-            msg('proposing', "  Setting ahash:     $hashes{'ahash'}");
-            msg('proposing', "  Setting dhash:     $hashes{'dhash'}");
-            msg('proposing', "  Setting phash:     $hashes{'phash'}");
+            msg('proposing', "  Setting raw_signature: $hashes{'signature'}");
+            msg('proposing', "  Setting raw_ahash:     $hashes{'ahash'}");
+            msg('proposing', "  Setting raw_dhash:     $hashes{'dhash'}");
+            msg('proposing', "  Setting raw_phash:     $hashes{'phash'}");
         }
     }
 
@@ -172,6 +240,7 @@ GetOptions(
     'lot=s'      => \$opt_lot,
     'manual'     => \$opt_manual,
     'progress=i' => \$opt_progress,
+    'short'      => \$opt_short,
     'start=i'    => \$opt_start
 );
 
@@ -230,7 +299,13 @@ if (($opt_start && !$opt_end) || (!$opt_start && $opt_end)) {
     pod2usage(-verbose => 0);
 }
 
-my @pid_list     = get_pid_list($opt_lot, $opt_start, $opt_end);
+my @pid_list = ();
+if ($opt_short) {
+    @pid_list = get_short_list($opt_lot);
+} else {
+    @pid_list = get_pid_list($opt_lot, $opt_start, $opt_end);
+}
+
 my $cnt          = 0;
 my $cnt_progress = 0;
 my $cnt_total    = scalar(@pid_list);

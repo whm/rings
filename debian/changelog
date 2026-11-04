@@ -1,3 +1,10 @@
+picture-rings (3.36) unstable; urgency=medium
+
+  * Updates to ring-set-db to update the pictures_information
+    hash values and signatures for the raw images.
+
+ -- Bill MacAllister <bill@ca-zephyr.org>  Wed, 04 Nov 2026 07:34:35 +0000
+
 picture-rings (3.35) unstable; urgency=medium
 
   * Rename ring-index and ring-set-info to ring-set-input and ring-connect
