@@ -1,3 +1,10 @@
+picture-rings (3.38) unstable; urgency=medium
+
+  * Remove size restriction from sql_dub selection and depend only
+    on the picture's signature.
+
+ -- Bill MacAllister <bill@ca-zephyr.org>  Sun, 15 Nov 2026 20:38:18 +0000
+
 picture-rings (3.37) unstable; urgency=medium
 
   * Add the script ring-set-link to examine raw and input hashes and

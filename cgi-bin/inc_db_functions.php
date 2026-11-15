@@ -409,7 +409,6 @@ function dup_sql ($pid = null) {
     $sel .= ' FROM pictures_information root';
     $sel .= ' LEFT OUTER JOIN pictures_information leaf';
     $sel .= ' ON root.pid != leaf.pid';
-    $sel .= ' AND root.raw_picture_size = leaf.raw_picture_size';
     $sel .= ' AND root.raw_signature = leaf.raw_signature';
     $sel .= ' WHERE leaf.pid IS NOT NULL';
     $sel .= ' AND root.pid < leaf.pid';
