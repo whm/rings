@@ -10,8 +10,9 @@ require('inc_ring_init.php');
 require('inc_maint_check.php');
 
 // Form or URL inputs
-$in_button_update  = get_request('in_button_update');
-$in_picture_cnt    = get_request('in_picture_cnt', 0);
+$in_button_update = get_request('in_button_update');
+$in_picture_cnt   = get_request('in_picture_cnt', 0);
+$in_next          = get_request('in_next', 'picture_dup_check.php');
 
 // ----------------------------------------------------
 // Main Routine
@@ -53,6 +54,6 @@ if ($in_button_update == 'Delete Selected') {
 
 }
 
-header ("REFRESH: 0; URL=picture_dup_check.php");
+header ("REFRESH: 0; URL=<?php echo $in_next; ?>");
 
 ?>

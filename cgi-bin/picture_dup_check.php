@@ -147,6 +147,8 @@ if ($result) {
     echo ' value="Delete Selected">' . "\n";
     echo '<input type="hidden" name="in_picture_cnt"';
     echo ' value="' . $cnt . '">' . "\n";
+    echo '<input type="hidden" name="in_next"';
+    echo ' value="' . basename($_SERVER['SCRIPT_FILENAME']) . '">' . "\n";
     echo "</form>\n";
 } else {
     if (!empty($in_button_find)) {

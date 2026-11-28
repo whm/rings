@@ -16,6 +16,7 @@
      <a href="picture_reload.php"><li class="nav">Re-Load</li></a>
      <a href="picture_maint.php"><li class="nav">Maintenance</li></a>
      <a href="picture_dup_check.php"><li class="nav">Duplicate Check</li></a>
+     <a href="picture_dup_hamming.php"><li class="nav">Hamming Check</li></a>
 <?php
   }
   // -----------------------------------------------------------------

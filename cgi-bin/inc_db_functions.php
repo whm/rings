@@ -421,6 +421,143 @@ function dup_sql ($pid = null) {
 }
 
 //-------------------------------------------------------------
+// Validate hash values for a hamming comparition
+
+function validate_hamming ($hash1, $hash2) :int {
+    $err = 0;
+    if (empty($hash1)) {
+        sys_err('Empty hash1');
+        $err = 1;
+    }
+    if (empty($hash2)) {
+        sys_err('Empty hash2');
+        $err = 1;
+    }
+    if (strlen($hash1) !== strlen($hash2)) {
+        sys_err("Hash lengths do not match ($hash1) ($hash2)");
+        $err = 1;
+    }
+    return $err;
+}
+
+//-------------------------------------------------------------
+// Return the hamming distance between two hash values.
+
+function get_hamming ($hash1, $hash2) :int {
+
+    if (strlen($hash1) !== strlen($hash2)) {
+        throw new InvalidArgumentException(
+            "Hash lengths must match"
+        );
+    }
+
+    # If anything bad happens make sure that the distance
+    # signals that there is no match.
+    $distance = 0;
+
+    for ($i = 0; $i < strlen($hash1); $i++) {
+        $xor = hexdec($hash1[$i]) ^ hexdec($hash2[$i]);
+
+        // Count differing bits in this hex digit
+        while ($xor) {
+            $distance++;
+            $xor &= $xor - 1;
+        }
+    }
+
+    return $distance;
+}
+
+//-------------------------------------------------------------
+// Return a list of pid's that have a hamming distance of 0 for
+// any of the three raw hashes stored in the database.
+
+function dup_hamming (int $pid) {
+
+    global $CONF;
+    global $DBH;
+
+    $pid_list = array();
+
+    $sel = 'SELECT pid, raw_ahash, raw_dhash, raw_phash ';
+    $sel .= ' FROM pictures_information ';
+    $sel .= ' WHERE raw_ahash IS NOT NULL ';
+    $sel .= ' AND raw_dhash IS NOT NULL ';
+    $sel .= ' AND raw_phash IS NOT NULL ';
+
+    # Get the root hash values
+    $pic_sel = $sel . ' AND pid = ? ';
+    if (!$pic_stmt = $DBH->prepare($pic_sel)) {
+        sys_err('Prepare failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $pic_sel");
+        return;
+    }
+    $pic_stmt->bind_param('i', $pid);
+    if (!$pic_stmt->execute()) {
+        sys_err('Execute failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $pic_sel");
+        return;
+    }
+    $pic_stmt->store_result();
+    if ($pic_stmt->num_rows == 0) {
+        sys_err("Root PID lookup failed for $pid");
+        return;
+    }
+
+    $pic_stmt->bind_result($root_pid, $root_ahash, $root_dhash, $root_phash);
+    if ($pic_stmt->fetch() !== true) {
+        sys_err('Fetch failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Error: Problem retrieving hash values for $pid");
+        return;
+    }
+    $pic_stmt->free_result();
+    $pic_stmt->close();
+
+    # Step through all of the pictures looking for duplicates
+    $leaf_sel = "$sel AND pid > ?";
+    if (!$stmt = $DBH->prepare($leaf_sel)) {
+        sys_err('Prepare failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $leaf_sel");
+        return;
+    }
+    $stmt->bind_param('s', $pid);
+    if (!$stmt->execute()) {
+        sys_err('Execute failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $leaf_sel");
+        return;
+    }
+    $stmt->bind_result($leaf_pid, $ahash, $dhash, $phash);
+    while ($stmt->fetch()) {
+        if (validate_hamming($root_ahash, $ahash)) {
+            sys_err("Error in ahash for $leaf_pid, SKIPPING");
+            continue;
+        }
+        if (get_hamming ($root_ahash, $ahash) > 0) {
+            continue;
+        }
+
+        if (validate_hamming($root_dhash, $dhash)) {
+            sys_err("Error in dhash for $leaf_pid, SKIPPING");
+            continue;
+        }
+        if (get_hamming ($root_dhash, $dhash) > 0) {
+            continue;
+        }
+
+        if (validate_hamming($root_phash, $phash)) {
+            sys_err("Error in phash for $leaf_pid, SKIPPING");
+            continue;
+        }
+        if (get_hamming ($root_phash, $phash) > 0) {
+            continue;
+        }
+        $pid_list[] = $leaf_pid;
+    }
+    $stmt->close();
+    return $pid_list;
+}
+
+//-------------------------------------------------------------
 // get the next id
 
 function get_next ($id) {
