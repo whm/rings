@@ -54,6 +54,6 @@ if ($in_button_update == 'Delete Selected') {
 
 }
 
-header ("REFRESH: 0; URL=<?php echo $in_next; ?>");
+header ("REFRESH: 0; URL=$in_next");
 
 ?>

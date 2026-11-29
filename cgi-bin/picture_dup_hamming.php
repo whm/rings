@@ -10,10 +10,56 @@ require('inc_ring_init.php');
 require('inc_maint_check.php');
 
 // Form or URL inputs
-$in_start         = get_request('in_start', 1);
-$in_limit         = get_request('in_limit', 1);
+$in_start         = get_request('in_start', $_SESSION['dup_start']);
+$in_limit         = get_request('in_limit', $_SESSION['dup_limit']);
 $in_button_refesh = get_request('in_button_refresh');
 $in_button_update = get_request('in_button_update');
+
+$_SESSION['dup_start'] = $in_start;
+$_SESSION['dup_limit'] = $in_limit;
+
+##############################################################################
+# Subroutines
+##############################################################################
+
+# ------------------------------------------------------------------------
+# Check to see if we are about to run out of time
+
+function approaching_timeout(int $margin = 5): bool {
+    $max_time = (int) ini_get('max_execution_time');
+
+    if ($max_time == 0) {
+        return false;
+    }
+
+    $elapsed = microtime(true) - $_SERVER['REQUEST_TIME_FLOAT'];
+    return $elapsed >= ($max_time - $margin);
+}
+
+# ------------------------------------------------------------------------
+# Get the raw size of an image
+
+function get_size(int $pid) {
+    global $CONF;
+    global $DBH;
+
+    $return_size = 0;
+
+    $sel = 'SELECT raw_picture_size FROM pictures_information';
+    $sel .= " WHERE pid = $pid";
+    if ($CONF['debug']) {
+        sys_msg($sel);
+    }
+
+    $result = $DBH->query($sel);
+    if ($result) {
+        if ($row = $result->fetch_array(MYSQLI_ASSOC)) {
+            $return_size = $row['raw_picture_size'];
+        }
+    }
+
+    return $return_size;
+}
 
 ##############################################################################
 # Main Routine
@@ -80,10 +126,7 @@ converted to black and white.
 
 This is a potentially dangerous operation since all references
 and all picture files are deleted from the Rings database.
-Use with care.  Only the first 100 duplicates are displayed.
-If there are more than 100 pictures with duplicates then multiple
-updates are required.
-
+Use with care.
 
 <div align="center">
 <form method="post" action="<?php print $_SERVER['PHP_SELF'];?>">
@@ -102,7 +145,7 @@ if (!empty($in_start) && $in_start > 0) {
     if (empty($in_limit)) {
         $in_limit = 1;
     }
-    $sel = 'SELECT pid FROM pictures_information';
+    $sel = 'SELECT pid, raw_picture_size FROM pictures_information';
     $sel .= " WHERE pid >= $in_start";
     $sel .= ' AND raw_ahash IS NOT NULL';
     $sel .= ' AND raw_dhash IS NOT NULL';
@@ -115,7 +158,8 @@ if (!empty($in_start) && $in_start > 0) {
 
     $result = $DBH->query($sel);
     if ($result) {
-        $cnt = 0;
+        $cnt    = 0;
+	$timout = 0;
         while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
 ?>
 <form method="post" action="picture_dup_check_action.php">
@@ -139,64 +183,86 @@ if (!empty($in_start) && $in_start > 0) {
     <th>Leaf</th>
   </tr>
 <?php
-        $cnt       = 0;
-        $seen_list = array();
-        while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
-            $root_pid = $row['pid'];
-            $leaf_list = dup_hamming($root_pid);
-            if (empty($leaf_list)) {
-                continue;
-            }
-            foreach($leaf_list as $leaf_pid) {
-                $seen_id = $root_pid . '|' . $leaf_pid;
-                if ($root_pid > $leaf_pid) {
-                    $seen_id = $leaf_pid . '|' . $root_pid;
-                }
-                if ($seen_list[$seen_id] > 0) {
+            $seen_list = array();
+            while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
+                $root_pid  = $row['pid'];
+                $root_size = $row['raw_picture_size'];
+                $leaf_list = dup_hamming($root_pid);
+                if (empty($leaf_list)) {
                     continue;
                 }
-                $seen_list[$seen_id] = 1;
-                $rootDel =  '<input type="checkbox"';
-                $rootDel .= ' name="in_root_' . $cnt . '"';
-                $rootDel .= ' value="delete">' . "\n";
-                $rootDel .= '<input type="hidden"';
-                $rootDel .= ' name="in_root_pid_' . $cnt . '"';
-                $rootDel .= ' value="' . $root_pid . '">' . "\n";
-                $rootImg = '<img src="display.php';
-                $rootImg .= '?in_pid=' . $root_pid;
-                $rootImg .= '&in_size=' . $CONF['index_size'];
-                $rootImg .= '">';
+                $timeout = 0;
+                foreach($leaf_list as $leaf_pid) {
+                    $seen_id = $root_pid . '|' . $leaf_pid;
+                    if ($root_pid > $leaf_pid) {
+                        $seen_id = $leaf_pid . '|' . $root_pid;
+                    }
+                    if (isset($seen_list[$seen_id])) {
+                        continue;
+                    }
+                    $leaf_size           = get_size($leaf_pid);
+                    $seen_list[$seen_id] = 1;
+                    $rootDel =  '<input type="checkbox"';
+                    $rootDel .= ' name="in_root_' . $cnt . '"';
+                    $rootDel .= ' value="delete">' . "\n";
+                    $rootDel .= '<input type="hidden"';
+                    $rootDel .= ' name="in_root_pid_' . $cnt . '"';
+                    $rootDel .= ' value="' . $root_pid . '">' . "\n";
+                    $rootImg = '<img src="display.php';
+                    $rootImg .= '?in_pid=' . $root_pid;
+                    $rootImg .= '&in_size=' . $CONF['index_size'];
+                    $rootImg .= '">';
 
-                $leafDel =  '<input type="checkbox"';
-                $leafDel .= ' name="in_leaf_' . $cnt .'"';
-                $leafDel .= ' value="delete">' . "\n";
-                $leafDel .= '<input type="hidden"';
-                $leadDel .= ' name="in_leaf_pid_' . $cnt . '"';
-                $leafDel .= ' value="' . $leaf_pid . '">' . "\n";
-                $leafImg = '<img src="display.php';
-                $leafImg .= '?in_pid=' . $leaf_pid;
-                $leafImg .= '&in_size=' . $CONF['index_size'];
-                $leafImg .= '">';
+                    $leafDel =  '<input type="checkbox"';
+                    $leafDel .= ' name="in_leaf_' . $cnt .'"';
+                    $leafDel .= ' value="delete">' . "\n";
+                    $leafDel .= '<input type="hidden"';
+                    $leafDel .= ' name="in_leaf_pid_' . $cnt . '"';
+                    $leafDel .= ' value="' . $leaf_pid . '">' . "\n";
+                    $leafImg = '<img src="display.php';
+                    $leafImg .= '?in_pid=' . $leaf_pid;
+                    $leafImg .= '&in_size=' . $CONF['index_size'];
+                    $leafImg .= '">';
+    
+                    $root_href = '<a href="picture_maint.php?in_pid='
+                               . $root_pid
+                               . '" target="_blank">' . $root_pid . '</a>';
+                $leaf_href = '<a href="picture_maint.php?in_pid='
+                           . $leaf_pid
+                               . '" target="_blank">' . $leaf_pid . '</a>';;
 
-                echo "  <tr>\n";
-                echo '    <td align="center">' . $rootDel . "</td>\n";
-                echo "    <td>$root_pid</td>\n";
-                echo '    <td>' . $rootImg . "</td>\n";
-                echo '    <td>' . $leafImg . "</td>\n";
-                echo "    <td>$leaf_pid</td>\n";
-                echo '    <td align="center">' . $leafDel . "</td>\n";
-                echo "  </tr>\n";
-                $cnt++;
+                    echo "  <tr>\n";
+                    echo '    <td align="center">' . $rootDel . "</td>\n";
+                    echo '    <td align="center">'
+                        . $root_href
+                        . "</br>size:$root_size</td>\n";
+                    echo '    <td>' . $rootImg . "</td>\n";
+                    echo '    <td>' . $leafImg . "</td>\n";
+                    echo '    <td align="center">'
+                        . $leaf_href
+                        . "</br>size:$leaf_size</td>\n";
+                    echo '    <td align="center">' . $leafDel . "</td>\n";
+                    echo "  </tr>\n";
+                    $cnt++;
+                }
+                if (approaching_timeout()) {
+                    sys_err("Execution time limit exceeded");
+                    $timout = 1;
+                    break;
+                }
             }
-        }
-        echo "</table>\n";
-        echo '<input type="submit" name="in_button_update"';
-        echo ' value="Delete Selected">' . "\n";
-        echo '<input type="hidden" name="in_picture_cnt"';
-        echo ' value="' . $cnt . '">' . "\n";
-        echo '<input type="hidden" name="in_next"';
-        echo ' value="' . basename($_SERVER['SCRIPT_FILENAME']) . '">' . "\n";
-        echo "</form>\n";
+            echo "</table>\n";
+            echo '<input type="submit" name="in_button_update"';
+            echo ' value="Delete Selected">' . "\n";
+            echo '<input type="hidden" name="in_picture_cnt"';
+            echo ' value="' . $cnt . '">' . "\n";
+            echo '<input type="hidden" name="in_next"';
+            echo ' value="' . basename($_SERVER['SCRIPT_FILENAME']) . '">'
+                            . "\n";
+            echo "</form>\n";
+            if ($timout > 0) {
+                break;
+            }
         }
     }
 }
