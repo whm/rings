@@ -99,24 +99,24 @@ updates are required.
 <?php
 # Scan selected images
 if (!empty($in_start) && $in_start > 0) {
-  if (empty($in_limit)) {
-    $in_limit = 1;
-  }
-  $sel = 'SELECT pid FROM pictures_information';
-  $sel .= " WHERE pid >= $in_start";
-  $sel .= ' AND raw_ahash IS NOT NULL';
-  $sel .= ' AND raw_dhash IS NOT NULL';
-  $sel .= ' AND raw_phash IS NOT NULL';
-  $sel .= ' ORDER BY pid';
-  $sel .= " LIMIT 0,$in_limit";
-  if ($CONF['debug']) {
-    sys_msg($sel);
-  }
+    if (empty($in_limit)) {
+        $in_limit = 1;
+    }
+    $sel = 'SELECT pid FROM pictures_information';
+    $sel .= " WHERE pid >= $in_start";
+    $sel .= ' AND raw_ahash IS NOT NULL';
+    $sel .= ' AND raw_dhash IS NOT NULL';
+    $sel .= ' AND raw_phash IS NOT NULL';
+    $sel .= ' ORDER BY pid';
+    $sel .= " LIMIT 0,$in_limit";
+    if ($CONF['debug']) {
+        sys_msg($sel);
+    }
 
-  $result = $DBH->query($sel);
-  if ($result) {
-    $cnt = 0;
-    while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
+    $result = $DBH->query($sel);
+    if ($result) {
+        $cnt = 0;
+        while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
 ?>
 <form method="post" action="picture_dup_check_action.php">
 <table border="1">
@@ -139,61 +139,70 @@ if (!empty($in_start) && $in_start > 0) {
     <th>Leaf</th>
   </tr>
 <?php
-    $cnt = 0;
-    while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
-      $root_pid = $row['pid'];
-      $leaf_list = dup_hamming($root_pid);
-      if (empty($leaf_list)) {
-        continue;
-      }
-      foreach($leaf_list as $leaf_pid) {
-        $rootDel =  '<input type="checkbox"';
-        $rootDel .= ' name="in_root_' . $cnt . '"';
-        $rootDel .= ' value="delete">' . "\n";
-        $rootDel .= '<input type="hidden"';
-        $rootDel .= ' name="in_root_pid_' . $cnt . '"';
-        $rootDel .= ' value="' . $root_pid . '">' . "\n";
-        $rootImg = '<img src="display.php';
-        $rootImg .= '?in_pid=' . $root_pid;
-        $rootImg .= '&in_size=' . $CONF['index_size'];
-        $rootImg .= '">';
+        $cnt       = 0;
+        $seen_list = array();
+        while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
+            $root_pid = $row['pid'];
+            $leaf_list = dup_hamming($root_pid);
+            if (empty($leaf_list)) {
+                continue;
+            }
+            foreach($leaf_list as $leaf_pid) {
+                $seen_id = $root_pid . '|' . $leaf_pid;
+                if ($root_pid > $leaf_pid) {
+                    $seen_id = $leaf_pid . '|' . $root_pid;
+                }
+                if ($seen_list[$seen_id] > 0) {
+                    continue;
+                }
+                $seen_list[$seen_id] = 1;
+                $rootDel =  '<input type="checkbox"';
+                $rootDel .= ' name="in_root_' . $cnt . '"';
+                $rootDel .= ' value="delete">' . "\n";
+                $rootDel .= '<input type="hidden"';
+                $rootDel .= ' name="in_root_pid_' . $cnt . '"';
+                $rootDel .= ' value="' . $root_pid . '">' . "\n";
+                $rootImg = '<img src="display.php';
+                $rootImg .= '?in_pid=' . $root_pid;
+                $rootImg .= '&in_size=' . $CONF['index_size'];
+                $rootImg .= '">';
 
-        $leafDel =  '<input type="checkbox"';
-        $leafDel .= ' name="in_leaf_' . $cnt .'"';
-        $leafDel .= ' value="delete">' . "\n";
-        $leafDel .= '<input type="hidden"';
-        $leadDel .= ' name="in_leaf_pid_' . $cnt . '"';
-        $leafDel .= ' value="' . $leaf_pid . '">' . "\n";
-        $leafImg = '<img src="display.php';
-        $leafImg .= '?in_pid=' . $leaf_pid;
-        $leafImg .= '&in_size=' . $CONF['index_size'];
-        $leafImg .= '">';
+                $leafDel =  '<input type="checkbox"';
+                $leafDel .= ' name="in_leaf_' . $cnt .'"';
+                $leafDel .= ' value="delete">' . "\n";
+                $leafDel .= '<input type="hidden"';
+                $leadDel .= ' name="in_leaf_pid_' . $cnt . '"';
+                $leafDel .= ' value="' . $leaf_pid . '">' . "\n";
+                $leafImg = '<img src="display.php';
+                $leafImg .= '?in_pid=' . $leaf_pid;
+                $leafImg .= '&in_size=' . $CONF['index_size'];
+                $leafImg .= '">';
 
-        echo "  <tr>\n";
-        echo '    <td align="center">' . $rootDel . "</td>\n";
-        echo "    <td>$root_pid</td>\n";
-        echo '    <td>' . $rootImg . "</td>\n";
-        echo '    <td>' . $leafImg . "</td>\n";
-        echo "    <td>$leaf_pid</td>\n";
-        echo '    <td align="center">' . $leafDel . "</td>\n";
-        echo "  </tr>\n";
-        $cnt++;
-      }
+                echo "  <tr>\n";
+                echo '    <td align="center">' . $rootDel . "</td>\n";
+                echo "    <td>$root_pid</td>\n";
+                echo '    <td>' . $rootImg . "</td>\n";
+                echo '    <td>' . $leafImg . "</td>\n";
+                echo "    <td>$leaf_pid</td>\n";
+                echo '    <td align="center">' . $leafDel . "</td>\n";
+                echo "  </tr>\n";
+                $cnt++;
+            }
+        }
+        echo "</table>\n";
+        echo '<input type="submit" name="in_button_update"';
+        echo ' value="Delete Selected">' . "\n";
+        echo '<input type="hidden" name="in_picture_cnt"';
+        echo ' value="' . $cnt . '">' . "\n";
+        echo '<input type="hidden" name="in_next"';
+        echo ' value="' . basename($_SERVER['SCRIPT_FILENAME']) . '">' . "\n";
+        echo "</form>\n";
+        }
     }
-    echo "</table>\n";
-    echo '<input type="submit" name="in_button_update"';
-    echo ' value="Delete Selected">' . "\n";
-    echo '<input type="hidden" name="in_picture_cnt"';
-    echo ' value="' . $cnt . '">' . "\n";
-    echo '<input type="hidden" name="in_next"';
-    echo ' value="' . basename($_SERVER['SCRIPT_FILENAME']) . '">' . "\n";
-    echo "</form>\n";
-    }
-  }
 }
 
 if ($cnt == 0) {
-  echo "<font color=\"#ff0000\">No duplicates found!</font>\n";
+    echo "<font color=\"#ff0000\">No duplicates found!</font>\n";
 }
 
 if (!empty($_SESSION['msg'])>0) {
