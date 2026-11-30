@@ -76,7 +76,8 @@ This is a potentially dangerous operation since all references
 and all picture files are deleted from the Rings database.
 Use with care.  Only the first 100 duplicates are displayed.
 If there are more than 100 multiple then updates are required.
-
+</p>
+        
 <div align="center">
 <form method="post" action="<?php print $_SERVER['PHP_SELF'];?>">
   <input type="submit" name="in_button_refresh" value="Refresh">
@@ -132,12 +133,18 @@ if ($result) {
         $leafImg .= '&in_size=' . $CONF['index_size'];
         $leafImg .= '">';
 
+        $root_href = '<a href="picture_maint.php?in_pid='
+                   . $row['rootpid']
+                   . '" target="_blank">' . $row['rootpid'] . '</a>';
+        $leaf_href = '<a href="picture_maint.php?in_pid='
+                   . $row['leafpid']
+                   . '" target="_blank">' . $row['leafpid'] . '</a>';
         echo "  <tr>\n";
         echo '    <td align="center">' . $rootDel . "</td>\n";
-        echo '    <td>' . $row['rootpid'] . "</td>\n";
+        echo "    <td>$root_href</td>\n";
         echo '    <td>' . $rootImg . "</td>\n";
         echo '    <td>' . $leafImg . "</td>\n";
-        echo '    <td>' . $row['leafpid'] . "</td>\n";
+        echo "    <td>$leaf_href</td>\n";
         echo '    <td align="center">' . $leafDel . "</td>\n";
         echo "  </tr>\n";
         $cnt++;

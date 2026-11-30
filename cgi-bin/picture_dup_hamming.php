@@ -203,7 +203,7 @@ if (!empty($in_start) && $in_start > 0) {
                     sys_err("Execution time limit exceeded at $root_pid");
                     sys_msg("Next Refresh will start at $root_pid");
                     $_SESSION['dup_start'] = $root_pid;
-                    $timout = 1;
+                    $timeout = 1;
                     break;
                 }
                 if (empty($leaf_list)) {
@@ -245,9 +245,9 @@ if (!empty($in_start) && $in_start > 0) {
                     $root_href = '<a href="picture_maint.php?in_pid='
                                . $root_pid
                                . '" target="_blank">' . $root_pid . '</a>';
-                $leaf_href = '<a href="picture_maint.php?in_pid='
-                           . $leaf_pid
-                               . '" target="_blank">' . $leaf_pid . '</a>';;
+                    $leaf_href = '<a href="picture_maint.php?in_pid='
+                               . $leaf_pid
+                               . '" target="_blank">' . $leaf_pid . '</a>';
 
                     echo "  <tr>\n";
                     echo '    <td align="center">' . $rootDel . "</td>\n";
@@ -275,7 +275,7 @@ if (!empty($in_start) && $in_start > 0) {
             echo '<input type="hidden" name="in_timedout"';
             echo ' value="' . $timeout . '">' . "\n";
             echo "</form>\n";
-            if ($timout > 0) {
+            if ($timeout > 0) {
                 break;
             }
         }
