@@ -12,10 +12,15 @@ require('inc_maint_check.php');
 // Form or URL inputs
 $in_start         = get_request('in_start', $_SESSION['dup_start']);
 $in_limit         = get_request('in_limit', $_SESSION['dup_limit']);
+$in_timedout      = get_request('in_timedout');
 $in_button_refesh = get_request('in_button_refresh');
 $in_button_update = get_request('in_button_update');
 
-$_SESSION['dup_start'] = $in_start;
+if ($in_timedout) {
+    $in_start = $_SESSION['dup_start'];
+} else {
+    $_SESSION['dup_start'] = $in_start;
+}
 $_SESSION['dup_limit'] = $in_limit;
 
 ##############################################################################
@@ -27,11 +32,9 @@ $_SESSION['dup_limit'] = $in_limit;
 
 function approaching_timeout(int $margin = 5): bool {
     $max_time = (int) ini_get('max_execution_time');
-
     if ($max_time == 0) {
         return false;
     }
-
     $elapsed = microtime(true) - $_SERVER['REQUEST_TIME_FLOAT'];
     return $elapsed >= ($max_time - $margin);
 }
@@ -123,10 +126,18 @@ of the images.  When signatures are used for duplicate checking
 the images must match byte for byte.  This check uses hashes
 that compare intensity leves of the images after they have been
 converted to black and white.
+</p>
 
+<p align="left">
+This check is very time consuming and will likely timeout.  The
+Refresh button can be used to step through the images.
+</p>
+
+<p align="left">
 This is a potentially dangerous operation since all references
 and all picture files are deleted from the Rings database.
 Use with care.
+</p>
 
 <div align="center">
 <form method="post" action="<?php print $_SERVER['PHP_SELF'];?>">
@@ -141,6 +152,7 @@ Use with care.
 
 <?php
 # Scan selected images
+$timeout = 0;
 if (!empty($in_start) && $in_start > 0) {
     if (empty($in_limit)) {
         $in_limit = 1;
@@ -159,7 +171,6 @@ if (!empty($in_start) && $in_start > 0) {
     $result = $DBH->query($sel);
     if ($result) {
         $cnt    = 0;
-	$timout = 0;
         while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
 ?>
 <form method="post" action="picture_dup_check_action.php">
@@ -188,6 +199,13 @@ if (!empty($in_start) && $in_start > 0) {
                 $root_pid  = $row['pid'];
                 $root_size = $row['raw_picture_size'];
                 $leaf_list = dup_hamming($root_pid);
+                if (approaching_timeout()) {
+                    sys_err("Execution time limit exceeded at $root_pid");
+                    sys_msg("Next Refresh will start at $root_pid");
+                    $_SESSION['dup_start'] = $root_pid;
+                    $timout = 1;
+                    break;
+                }
                 if (empty($leaf_list)) {
                     continue;
                 }
@@ -223,7 +241,7 @@ if (!empty($in_start) && $in_start > 0) {
                     $leafImg .= '?in_pid=' . $leaf_pid;
                     $leafImg .= '&in_size=' . $CONF['index_size'];
                     $leafImg .= '">';
-    
+
                     $root_href = '<a href="picture_maint.php?in_pid='
                                . $root_pid
                                . '" target="_blank">' . $root_pid . '</a>';
@@ -245,11 +263,6 @@ if (!empty($in_start) && $in_start > 0) {
                     echo "  </tr>\n";
                     $cnt++;
                 }
-                if (approaching_timeout()) {
-                    sys_err("Execution time limit exceeded");
-                    $timout = 1;
-                    break;
-                }
             }
             echo "</table>\n";
             echo '<input type="submit" name="in_button_update"';
@@ -259,6 +272,8 @@ if (!empty($in_start) && $in_start > 0) {
             echo '<input type="hidden" name="in_next"';
             echo ' value="' . basename($_SERVER['SCRIPT_FILENAME']) . '">'
                             . "\n";
+            echo '<input type="hidden" name="in_timedout"';
+            echo ' value="' . $timeout . '">' . "\n";
             echo "</form>\n";
             if ($timout > 0) {
                 break;

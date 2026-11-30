@@ -1,7 +1,14 @@
+picture-rings (3.39) unstable; urgency=medium
+
+  * Some minor changes to hamming duplicate checking.
+
+ -- Bill MacAllister <bill@ca-zephyr.org>  Mon, 30 Nov 2026 03:37:44 +0000
+
 picture-rings (3.38) unstable; urgency=medium
 
   * Remove size restriction from sql_dub selection and depend only
     on the picture's signature.
+  * Hamming duplicate checking has been added.
 
  -- Bill MacAllister <bill@ca-zephyr.org>  Sun, 15 Nov 2026 20:38:18 +0000
 
