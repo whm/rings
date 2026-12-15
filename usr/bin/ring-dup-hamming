@@ -1,0 +1,307 @@
+#!/usr/bin/perl
+#
+# Copyright (c) 2026, Bill MacAllister <bill@ca-zephyr.org>
+# File: ring-dup-hamming
+# Description: Look for duplicate pictures using hamming values
+
+use strict;
+use DBI;
+use Getopt::Long;
+use Pod::Usage;
+use Rings::Common;
+
+my $opt_all;
+my $opt_confirm;
+my $opt_debug;
+my $opt_help;
+my $opt_limit = 1;
+my $opt_manual;
+my $opt_start = 1;
+my $opt_verbose;
+
+##############################################################################
+# Subroutines
+##############################################################################
+
+# ------------------------------------------------------------
+# Return the hamming distance between two hash values.
+
+sub get_hamming {
+    my ($hash1, $hash2) = @_;
+
+    if (strlen($hash1) != strlen($hash2)) {
+        msg('error', "Hash lengths must match");
+        return 9999;
+    }
+
+    # If anything bad happens make sure that the distance
+    # signals that there is no match.
+    my $distance = 0;
+
+    for (my $i = 0 ; $i < length($hash1) ; $i++) {
+        my $xor = hex(substr($hash1, $i, 1)) ^ hex(substr($hash2, $i, 1));
+
+        # Count differing bits in this hex digit
+        while ($xor) {
+            $distance++;
+            $xor &= $xor - 1;
+        }
+    }
+
+    return $distance;
+}
+
+# -------------------------------------------------------------
+# Return a list of pid's that have a hamming distance of 0 for
+# any of the three raw hashes stored in the database.
+
+sub dup_hamming {
+    my ($pid) = @_;
+
+    my @pid_list = ();
+
+    my $sel = 'SELECT pid, raw_ahash, raw_dhash, raw_phash ';
+    $sel .= ' FROM pictures_information ';
+    $sel .= ' WHERE raw_ahash IS NOT NULL ';
+    $sel .= ' AND raw_dhash IS NOT NULL ';
+    $sel .= ' AND raw_phash IS NOT NULL ';
+
+    # Get the root hash values
+    my $pic_sel = "$sel AND pid = ? ";
+    my $sth     = $DBH->prepare($pic_sel);
+    my $root_pid;
+    my $root_ahash;
+    my $root_dhash;
+    my $root_phash;
+    $sth->execute($pid);
+
+    if ($sth->err) {
+        sql_die($pic_sel, $sth->err, $sth->errstr);
+    }
+    if (my $row = $sth->fetchrow_hashref()) {
+        $root_pid   = $row->{pid};
+        $root_ahash = $row->{raw_ahash};
+        $root_dhash = $row->{raw_dhash};
+        $root_phash = $row->{raw_phash};
+    } else {
+        msg('error', "Lookup failed for pid: $pid");
+        return;
+    }
+
+    # Step through all of the pictures looking for duplicates
+    my $leaf_sel = "$sel AND pid != ?";
+    $sth = $DBH->prepare($leaf_sel);
+    $sth->execute($pid);
+
+    if ($sth->err) {
+        sql_die($leaf_sel, $sth->err, $sth->errstr);
+    }
+    while (my $row = $sth->fetchrow_hashref()) {
+        my $leaf_pid = $row->{pid};
+        my $ahash    = $row->{raw_ahash};
+        my $dhash    = $row->{raw_dhash};
+        my $phash    = $row->{raw_phash};
+        if (get_hamming($root_ahash, $ahash) > 0) {
+            next;
+        }
+        if (get_hamming($root_dhash, $dhash) > 0) {
+            next;
+        }
+        if (get_hamming($root_phash, $phash) > 0) {
+            next;
+        }
+        push @pid_list, $leaf_pid;
+    }
+    return @pid_list;
+}
+
+##############################################################################
+# Main Routine
+##############################################################################
+
+# -- get options
+GetOptions(
+    'all'     => \$opt_all,
+    'confirm' => \$opt_confirm,
+    'debug'   => \$opt_debug,
+    'help'    => \$opt_help,
+    'limit=i' => \$opt_limit,
+    'manual'  => \$opt_manual,
+    'start=i' => \$opt_start,
+    'verbose' => \$opt_verbose
+);
+
+# help the poor souls out
+if ($opt_manual) {
+    pod2usage(-verbose => 2);
+}
+if (scalar(@ARGV) == 0 || $ARGV[0] eq 'help') {
+    $opt_help = 1;
+}
+if ($opt_help) {
+    pod2usage(-verbose => 0);
+}
+
+my $id = shift;
+
+check_ring_id($id);
+my $ring_conf = "/etc/rings/${id}.conf";
+get_config($ring_conf);
+
+if ($opt_debug) {
+    $CONF->debug($opt_debug);
+}
+if ($CONF->debug) {
+    dbg("Initialize timer.");
+}
+
+# -- Open up connections to the MySQL data
+db_connect();
+
+my $sel = 'SELECT pid, raw_picture_size FROM pictures_information';
+if (!$opt_all) {
+    $sel .= " WHERE pid >= $opt_start";
+}
+$sel .= ' AND raw_ahash IS NOT NULL';
+$sel .= ' AND raw_dhash IS NOT NULL';
+$sel .= ' AND raw_phash IS NOT NULL';
+$sel .= ' ORDER BY pid';
+$sel .= " LIMIT 0,$opt_limit";
+if ($opt_debug) {
+    dbg($sel);
+}
+
+my $sth = $DBH->prepare($sel);
+$sth->execute();
+
+if ($sth->err) {
+    sql_die($sel, $sth->err, $sth->errstr);
+}
+while (my $row = $sth->fetchrow_hashref()) {
+    my %seen_list  = ();
+    my $root_pid   = $row->{pid};
+    my $root_ahash = $row->{raw_ahash};
+    my $root_dhash = $row->{raw_dhash};
+    my $root_phash = $row->{raw_phash};
+    my @leaf_list  = dup_hamming($root_pid);
+    if (scalar(@leaf_list) == 0) {
+        next;
+    }
+    my %seen_list = ();
+    foreach my $leaf_pid (@leaf_list) {
+        my $seen_id = $root_pid . '|' . $leaf_pid;
+        if ($root_pid > $leaf_pid) {
+            $seen_id = $leaf_pid . '|' . $root_pid;
+        }
+        if ($seen_list{$seen_id} > 0) {
+            next;
+        }
+        $seen_list{$seen_id} = 1;
+        # Write seen entry to database
+    }
+}
+
+db_disconnect();
+
+exit;
+
+__END__
+
+=head1 NAME
+
+ring-dup-hamming - Look for duplicate pictures using hamming values
+
+=head1 SYNOPSIS
+
+ring-dup-hamming <id> <directory1> [--all] [--start=i] [--end=i]
+ [--all] [--debug] [--verbose] [--help] [--manual]
+
+=head1 DESCRIPTION
+
+This scan for duplicates is looser than checking the signatures of the
+images.  When signatures are used for duplicate checking the images
+must match byte for byte.  This check uses hashes that compare
+intensity leves of the images after they have been converted to black
+and white.
+
+=over 4
+
+=item 1. picture-load
+
+This script adds input directory to the picture_load_queue table.
+No further processing is performed.
+
+=item 2. picture-load-daemon
+
+This picture-load-daemon script performs the following actions.
+
+=over 6
+
+=item * Reads input directories to process from the picture_load_queue.
+
+=item * Reads the metadata for images in the input directories.
+
+=item * Creates an output directory using the input directory name.
+
+=item * Moves the raw image into the raw directory and stores the
+metadata in the pictures_information table.
+
+=item * Adds a "SIZE" entry in the picture_action_queue.
+
+=item * Removes the input directory from the picture_load_queue
+directory.
+
+=back
+
+=item 3. picture-daemon
+
+The picture-daemon script processes images in the
+picture_action_queue.
+
+=back
+
+=head1 OPTIONS AND ARGUMENTS
+
+=over 4
+
+=item --all
+
+Display all input directories including those that have already been
+uploaded  The find default is to suppress directorys that have
+already been processed.
+
+=item --help
+
+Displays help text.
+
+=item --manual
+
+Displays more complete help text.
+
+=item --debug
+
+Turns on debugging displays.
+
+=back
+
+=head1 SEE ALSO
+
+ring-load-daemon, ring-daemon
+
+=head1 AUTHOR
+
+Bill MacAllister <bill@ca-zephyr.org>
+
+=head1 COPYRIGHT AND LICENSE
+
+Copyright (C) 2016-2026, Bill MacAllister <bill@ca-zephyr.org>.
+
+This code is free software; you can redistribute it and/or modify it
+under the same terms as Perl. For more details, see the full
+text of the at https://opensource.org/licenses/Artistic-2.0.
+
+This program is distributed in the hope that it will be
+useful, but without any warranty; without even the implied
+warranty of merchantability or fitness for a particular purpose.
+
+=cut
