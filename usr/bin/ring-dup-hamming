@@ -14,9 +14,10 @@ my $opt_all;
 my $opt_confirm;
 my $opt_debug;
 my $opt_help;
-my $opt_limit = 1;
+my $opt_limit = 1000;
 my $opt_manual;
-my $opt_start = 1;
+my $opt_progress = 25;
+my $opt_start    = 1;
 my $opt_verbose;
 
 ##############################################################################
@@ -29,7 +30,7 @@ my $opt_verbose;
 sub get_hamming {
     my ($hash1, $hash2) = @_;
 
-    if (strlen($hash1) != strlen($hash2)) {
+    if (length($hash1) != length($hash2)) {
         msg('error', "Hash lengths must match");
         return 9999;
     }
@@ -121,14 +122,15 @@ sub dup_hamming {
 
 # -- get options
 GetOptions(
-    'all'     => \$opt_all,
-    'confirm' => \$opt_confirm,
-    'debug'   => \$opt_debug,
-    'help'    => \$opt_help,
-    'limit=i' => \$opt_limit,
-    'manual'  => \$opt_manual,
-    'start=i' => \$opt_start,
-    'verbose' => \$opt_verbose
+    'all'        => \$opt_all,
+    'confirm'    => \$opt_confirm,
+    'debug'      => \$opt_debug,
+    'help'       => \$opt_help,
+    'limit=i'    => \$opt_limit,
+    'manual'     => \$opt_manual,
+    'progress=i' => \$opt_progress,
+    'start=i'    => \$opt_start,
+    'verbose'    => \$opt_verbose
 );
 
 # help the poor souls out
@@ -158,15 +160,19 @@ if ($CONF->debug) {
 # -- Open up connections to the MySQL data
 db_connect();
 
-my $sel = 'SELECT pid, raw_picture_size FROM pictures_information';
+my $sel    = 'SELECT pid, raw_picture_size FROM pictures_information';
+my $clause = 'WHERE';
 if (!$opt_all) {
-    $sel .= " WHERE pid >= $opt_start";
+    $sel .= " $clause pid >= $opt_start";
+    $clause = 'AND';
 }
-$sel .= ' AND raw_ahash IS NOT NULL';
+$sel .= " $clause raw_ahash IS NOT NULL";
 $sel .= ' AND raw_dhash IS NOT NULL';
 $sel .= ' AND raw_phash IS NOT NULL';
 $sel .= ' ORDER BY pid';
-$sel .= " LIMIT 0,$opt_limit";
+if (!$opt_all) {
+    $sel .= " LIMIT 0,$opt_limit";
+}
 if ($opt_debug) {
     dbg($sel);
 }
@@ -177,8 +183,15 @@ $sth->execute();
 if ($sth->err) {
     sql_die($sel, $sth->err, $sth->errstr);
 }
+
+my $cnt       = 0;
+my %seen_list = ();
 while (my $row = $sth->fetchrow_hashref()) {
-    my %seen_list  = ();
+    $cnt++;
+    if ($opt_progress && $cnt > $opt_progress) {
+        msg('info', "$cnt root PIDs read");
+        $cnt = 0;
+    }
     my $root_pid   = $row->{pid};
     my $root_ahash = $row->{raw_ahash};
     my $root_dhash = $row->{raw_dhash};
@@ -187,17 +200,39 @@ while (my $row = $sth->fetchrow_hashref()) {
     if (scalar(@leaf_list) == 0) {
         next;
     }
-    my %seen_list = ();
     foreach my $leaf_pid (@leaf_list) {
-        my $seen_id = $root_pid . '|' . $leaf_pid;
+        my $low_pid  = $root_pid;
+        my $high_pid = $leaf_pid;
         if ($root_pid > $leaf_pid) {
-            $seen_id = $leaf_pid . '|' . $root_pid;
+            $low_pid  = $leaf_pid;
+            $high_pid = $root_pid;
         }
+        my $seen_id = $low_pid . '|' . $high_pid;
+        dbg("low_pid:$low_pid high_pid:$high_pid seen_id:$seen_id")
+          if $opt_debug;
         if ($seen_list{$seen_id} > 0) {
             next;
         }
         $seen_list{$seen_id} = 1;
+
         # Write seen entry to database
+        if ($opt_confirm) {
+            my $sql
+              = 'INSERT INTO picture_dups SET '
+              . 'root_pid = ? '
+              . 'leaf_pid = ?, '
+              . 'date_last_maint = NOW(), '
+              . 'date_added = NOW() '
+              . 'ON DUPLICATE KEY UPDATE '
+              . 'date_last_maint = NOW() ';
+            dbg($sel) if $opt_debug;
+            my $sth_update = $DBH_UPDATE->prepare($sql);
+            $sth_update->execute($low_pid, $high_pid)
+              or die "Error updating picture_dups for $low_pid/$high_pid:"
+              . $DBH::errstr . "\n";
+        } else {
+            msg('info', "Found duplicate $seen_id");
+        }
     }
 }
 
@@ -213,8 +248,8 @@ ring-dup-hamming - Look for duplicate pictures using hamming values
 
 =head1 SYNOPSIS
 
-ring-dup-hamming <id> <directory1> [--all] [--start=i] [--end=i]
- [--all] [--debug] [--verbose] [--help] [--manual]
+ring-dup-hamming <id> [--all] [--start=<pid>] [--limit=i]
+ [--progress=i] [--confirm] [--debug] [--verbose] [--help] [--manual]
 
 =head1 DESCRIPTION
 
@@ -224,51 +259,31 @@ must match byte for byte.  This check uses hashes that compare
 intensity leves of the images after they have been converted to black
 and white.
 
-=over 4
-
-=item 1. picture-load
-
-This script adds input directory to the picture_load_queue table.
-No further processing is performed.
-
-=item 2. picture-load-daemon
-
-This picture-load-daemon script performs the following actions.
-
-=over 6
-
-=item * Reads input directories to process from the picture_load_queue.
-
-=item * Reads the metadata for images in the input directories.
-
-=item * Creates an output directory using the input directory name.
-
-=item * Moves the raw image into the raw directory and stores the
-metadata in the pictures_information table.
-
-=item * Adds a "SIZE" entry in the picture_action_queue.
-
-=item * Removes the input directory from the picture_load_queue
-directory.
-
-=back
-
-=item 3. picture-daemon
-
-The picture-daemon script processes images in the
-picture_action_queue.
-
-=back
-
 =head1 OPTIONS AND ARGUMENTS
 
 =over 4
 
 =item --all
 
-Display all input directories including those that have already been
-uploaded  The find default is to suppress directorys that have
-already been processed.
+Scan all of the images in the database by setting --start to 1 and
+--limit is ignored.
+
+=item --start=<pid>
+
+Scan images start at the picture id <pid>.
+
+=item --limit=i
+
+Scan i images.  The default is 1000.
+
+=item --progress=i
+
+Display progress messages after each i images are scanned.
+
+=item --confirm
+
+Update the database with the duplicates found by adding entries to
+the picture_dups table.
 
 =item --help
 
@@ -282,11 +297,11 @@ Displays more complete help text.
 
 Turns on debugging displays.
 
+=item --verbose
+
+Not yet implemented.
+
 =back
-
-=head1 SEE ALSO
-
-ring-load-daemon, ring-daemon
 
 =head1 AUTHOR
 
