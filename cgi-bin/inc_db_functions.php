@@ -285,6 +285,19 @@ function db_delete_picture ($this_pid) {
         }
     }
 
+    # Delete any duplicate entries
+    $this_table = 'picture_dups';
+    $sql_cmd = 'DELETE FROM $this_table ';
+    $sql_cmd += "WHERE root_pid=$this_pid ";
+    $sql_cmd += "OR leaf_pid=$this_pid ";
+    $result = $DBH->query($sql_cmd);
+    if ($result) {
+        sys_msg("Entries for '$this_pid' deleted from $this_table.");
+    } else {
+        sys_err("Problem deleting $this_pid from $this_table");
+        sys_err("Problem SQL: $sql_cmd");
+    }
+        
     return;
 }
 
