@@ -184,8 +184,9 @@ if ($sth->err) {
     sql_die($sel, $sth->err, $sth->errstr);
 }
 
-my $cnt       = 0;
-my %seen_list = ();
+my $cnt        = 0;
+my $cnt_update = 0;
+my %seen_list  = ();
 while (my $row = $sth->fetchrow_hashref()) {
     $cnt++;
     if ($opt_progress && $cnt > $opt_progress) {
@@ -217,19 +218,21 @@ while (my $row = $sth->fetchrow_hashref()) {
 
         # Write seen entry to database
         if ($opt_confirm) {
+            dbg("Found duplicate $seen_id") if $opt_debug;
             my $sql
               = 'INSERT INTO picture_dups SET '
-              . 'root_pid = ? '
+              . 'root_pid = ?, '
               . 'leaf_pid = ?, '
               . 'date_last_maint = NOW(), '
               . 'date_added = NOW() '
               . 'ON DUPLICATE KEY UPDATE '
               . 'date_last_maint = NOW() ';
-            dbg($sel) if $opt_debug;
+            dbg($sql) if $opt_debug;
             my $sth_update = $DBH_UPDATE->prepare($sql);
             $sth_update->execute($low_pid, $high_pid)
               or die "Error updating picture_dups for $low_pid/$high_pid:"
               . $DBH::errstr . "\n";
+            $cnt_update++;
         } else {
             msg('info', "Found duplicate $seen_id");
         }
@@ -237,6 +240,9 @@ while (my $row = $sth->fetchrow_hashref()) {
 }
 
 db_disconnect();
+
+msg('info', "$cnt root PIDs read");
+msg('info', "$cnt_update PID duplicates found");
 
 exit;
 

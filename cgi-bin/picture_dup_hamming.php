@@ -95,11 +95,11 @@ require ('page_top.php');
 
 <p align="left">
 
-This page displays the results of a scan of images using hash
-values compared using hamming techniques.  If no duplicates
-are detected this page will be mostly blank.  This check uses
-hashes that compare intensity leves of the images after they have been
-converted to black and white.
+This page displays the results of a scan comparing image hash
+values using hamming techniques.  If no duplicates are detected
+this page will be mostly blank.  The hash values used compare
+intensity levels of the images after they have been converted to
+black and white images.
 </p>
 
 <p align="left">
