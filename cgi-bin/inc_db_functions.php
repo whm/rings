@@ -287,16 +287,22 @@ function db_delete_picture ($this_pid) {
 
     # Delete any duplicate entries
     $this_table = 'picture_dups';
-    $sql_cmd = 'DELETE FROM $this_table ';
-    $sql_cmd += "WHERE root_pid=$this_pid ";
-    $sql_cmd += "OR leaf_pid=$this_pid ";
-    $result = $DBH->query($sql_cmd);
-    if ($result) {
-        sys_msg("Entries for '$this_pid' deleted from $this_table.");
-    } else {
-        sys_err("Problem deleting $this_pid from $this_table");
-        sys_err("Problem SQL: $sql_cmd");
+    $sql_cmd = 'DELETE FROM picture_dups ';
+    $sql_cmd .= 'WHERE root_pid=? ';
+    $sql_cmd .= 'OR leaf_pid=? ';
+    if (!$sth = $DBH->prepare($sql_cmd)) {
+        sys_err('Prepare failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $sql_cmd");
+        return 1;
     }
+    $sth->bind_param('ii', $this_pid, $this_pid);
+    if (!$sth->execute()) {
+        sys_err('Execute failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $sql_cmd");
+        return 1;
+    }
+    $sth->close();
+    msg_okay("pictures_dups entries deleted for $this_pid");
         
     return;
 }
@@ -358,6 +364,8 @@ function db_find_files ($this_pid) {
     $stmt->bind_result($z);
     if ($stmt->fetch()) {
         $this_lot = $z;
+    } else {
+        return;
     }
     $stmt->close();
 
@@ -583,6 +591,7 @@ function get_link_count (int $pid) {
     $pic_sel = 'SELECT count(*) ';
     $pic_sel .= ' FROM picture_rings ';
     $pic_sel .= ' WHERE pid = ? ';
+    $pic_sel .= " AND uid != 'new'";
 
     if (!$pic_stmt = $DBH->prepare($pic_sel)) {
         sys_err('Prepare failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
@@ -610,6 +619,58 @@ function get_link_count (int $pid) {
     $pic_stmt->close();
 
     return $cnt;
+}
+
+//-------------------------------------------------------------
+// Copy the links for one pid to another pid
+
+function db_link_copy (int $src_pid, int $dest_pid) {
+
+    global $CONF;
+    global $DBH;
+
+    $pic_sel = 'SELECT uid ';
+    $pic_sel .= ' FROM picture_rings ';
+    $pic_sel .= ' WHERE pid = ? ';
+    $pic_sel .= " AND uid != 'new'";
+
+    if (!$pic_stmt = $DBH->prepare($pic_sel)) {
+        sys_err('Prepare failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $pic_sel");
+        return;
+    }
+    $pic_stmt->bind_param('i', $src_pid);
+    if (!$pic_stmt->execute()) {
+        sys_err('Execute failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $pic_sel");
+        return;
+    }
+    $pic_stmt->bind_result($src_uid);
+    while ($pic_stmt->fetch()) {
+            $cmd = 'INSERT INTO picture_rings SET ';
+            $cmd .= 'uid = ?, ';
+            $cmd .= 'pid = ?, ';
+            $cmd .= 'ON DUPLICATE KEY UPDATE ';
+            $cmd .= 'date_last_maint = NOW() ';
+            if (!$cmd_sth = $DBH->prepare($cmd)) {
+                sys_err('Prepare failed: ' . $DBH->error
+                        . '(' . $DBH->errno . ') ');
+                sys_err("Problem statement: $cmd");
+                return;
+            }
+            $cmd_sth->bind_param('si', $src_uid, $dest_pid);
+            if (!$cmd_sth->execute()) {
+                sys_err('Execute failed: ' . $DBH->error
+                        . '(' . $DBH->errno . ') ');
+                sys_err("Problem statement: $cmd");
+                return ;
+            }
+            $cmd_sth->close();
+            msg_okay("picture_rings with $uid/$dest_pid");
+    }
+    $pic_stmt->close();
+
+    return;
 }
 
 //-------------------------------------------------------------

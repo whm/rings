@@ -31,12 +31,14 @@ if ($in_button_update == 'Delete Selected') {
             sys_err("Both $root_pid and $leaf_pid selected.  Skipping...");
         } else {
             if ($root_del == 'delete')  {
+                db_link_copy($root_pid, $leaf_pid);
                 db_delete_files($root_pid);
                 db_delete_picture($root_pid);
                 sys_msg("Root $root_pid deleted from Rings data base");
                 $update_cnt++;
             }
             if ($leaf_del == 'delete')  {
+                db_link_copy($leaf_pid, $root_pid);
                 db_delete_files($leaf_pid);
                 db_delete_picture($leaf_pid);
                 sys_msg("Leaf $leaf_pid deleted from Rings database");

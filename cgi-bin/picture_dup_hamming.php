@@ -212,7 +212,7 @@ if ($result) {
 }
 
 if ($cnt == 0) {
-    echo "<font color=\"#ff0000\">No duplicates found!</font>\n";
+    echo "<br/><font color=\"#ff0000\">No duplicates found!</font>\n";
 }
 
 if (!empty($_SESSION['msg'])>0) {

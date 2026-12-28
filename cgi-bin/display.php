@@ -70,7 +70,7 @@ if ($stmt->fetch()) {
 $stmt->close();
 
 if (empty($picture_lot)) {
-    syslog(LOG_DEBUG, "Failed to find $pic_path");
+    syslog(LOG_DEBUG, "Failed to find picture_lot for $in_pid");
     no_picture('Picture not available. (picture_lot not found', 'normal');
 }
 
