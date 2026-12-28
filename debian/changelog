@@ -2,6 +2,8 @@ picture-rings (3.41) unstable; urgency=medium
 
   * Add links display to picture_dup_hamming.php web page.
   * Correct progress display in ring-dup-hamming script.
+  * Replace picure_dup_check.php with picture_dup_hamming.php.
+  * Add exact image match to ring-dup-hamming script.
 
  -- Bill MacAllister <bill@ca-zephyr.org>  Mon, 28 Dec 2026 07:34:14 +0000
 

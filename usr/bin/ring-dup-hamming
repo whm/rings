@@ -116,6 +116,148 @@ sub dup_hamming {
     return @pid_list;
 }
 
+# -------------------------------------------------------------
+# Record the duplicates in the database
+
+sub save_dup {
+    my ($root_pid, $leaf_pid) = @_;
+
+    my $cnt = 0;
+    # Write seen entry to database
+    if ($opt_confirm) {
+        dbg("Found duplicate $root_pid/$leaf_pid") if $opt_debug;
+        my $sql
+          = 'INSERT INTO picture_dups SET '
+          . 'root_pid = ?, '
+          . 'leaf_pid = ?, '
+          . 'date_last_maint = NOW(), '
+          . 'date_added = NOW() '
+          . 'ON DUPLICATE KEY UPDATE '
+          . 'date_last_maint = NOW() ';
+        dbg($sql) if $opt_debug;
+        my $sth_update = $DBH_UPDATE->prepare($sql);
+        $sth_update->execute($root_pid, $leaf_pid)
+          or die "Error updating picture_dups for $root_pid/$leaf_pid:"
+          . $DBH::errstr . "\n";
+        $cnt = 1;
+    } else {
+        msg('info', "Found duplicate $root_pid/$leaf_pid");
+    }
+
+    return $cnt;
+}
+
+# -------------------------------------------------------------
+# Scan for exact matches
+
+sub scan_dups {
+
+    my $cnt        = 0;
+    my $cnt_update = 0;
+
+    my $sel = 'SELECT root.pid rootpid';
+    $sel .= ', leaf.pid leafpid';
+    $sel .= ', root.raw_signature rootsignature';
+    $sel .= ', leaf.raw_signature leafsignature';
+    $sel .= ' FROM pictures_information root';
+    $sel .= ' LEFT OUTER JOIN pictures_information leaf';
+    $sel .= ' ON root.pid != leaf.pid';
+    $sel .= ' AND root.raw_signature = leaf.raw_signature';
+    $sel .= ' WHERE leaf.pid IS NOT NULL';
+    $sel .= ' AND root.pid < leaf.pid';
+
+    if ($opt_debug) {
+        dbg($sel);
+    }
+
+    my $sth = $DBH->prepare($sel);
+    $sth->execute();
+    if ($sth->err) {
+        sql_die($sel, $sth->err, $sth->errstr);
+    }
+
+    while (my $row = $sth->fetchrow_hashref()) {
+        $cnt++;
+        $cnt_update += save_dup($row->{root_pid}, $row->{lead_pid});
+    }
+
+    msg('info', "Exact scan: $cnt duplicate images found");
+    msg('info', "Exact scan: $cnt_update updates");
+
+    return;
+}
+
+# -------------------------------------------------------------
+# Scan for matches using hamming techniques
+
+sub scan_hamming {
+    my $cnt          = 0;
+    my $cnt_progress = 0;
+    my $cnt_update   = 0;
+    my %seen_list    = ();
+
+    my $sel    = 'SELECT pid, raw_picture_size FROM pictures_information';
+    my $clause = 'WHERE';
+    if (!$opt_all) {
+        $sel .= " $clause pid >= $opt_start";
+        $clause = 'AND';
+    }
+    $sel .= " $clause raw_ahash IS NOT NULL";
+    $sel .= ' AND raw_dhash IS NOT NULL';
+    $sel .= ' AND raw_phash IS NOT NULL';
+    $sel .= ' ORDER BY pid';
+    if (!$opt_all) {
+        $sel .= " LIMIT 0,$opt_limit";
+    }
+    if ($opt_debug) {
+        dbg($sel);
+    }
+
+    my $sth = $DBH->prepare($sel);
+    $sth->execute();
+    if ($sth->err) {
+        sql_die($sel, $sth->err, $sth->errstr);
+    }
+
+    while (my $row = $sth->fetchrow_hashref()) {
+        $cnt++;
+        $cnt_progress++;
+        if ($opt_progress && $cnt_progress >= $opt_progress) {
+            msg('info', "$cnt root PIDs read");
+            $cnt_progress = 0;
+        }
+        my $root_pid   = $row->{pid};
+        my $root_ahash = $row->{raw_ahash};
+        my $root_dhash = $row->{raw_dhash};
+        my $root_phash = $row->{raw_phash};
+        my @leaf_list  = dup_hamming($root_pid);
+        if (scalar(@leaf_list) == 0) {
+            next;
+        }
+        foreach my $leaf_pid (@leaf_list) {
+            my $low_pid  = $root_pid;
+            my $high_pid = $leaf_pid;
+            if ($root_pid > $leaf_pid) {
+                $low_pid  = $leaf_pid;
+                $high_pid = $root_pid;
+            }
+            my $seen_id = $low_pid . '|' . $high_pid;
+            dbg("low_pid:$low_pid high_pid:$high_pid seen_id:$seen_id")
+              if $opt_debug;
+            if ($seen_list{$seen_id} > 0) {
+                next;
+            }
+            $seen_list{$seen_id} = 1;
+
+            # Write seen entry to database
+            $cnt_update += save_dup($low_pid, $high_pid);
+        }
+    }
+    msg('info', "Hamming scan: $cnt root PIDs read");
+    msg('info', "Hamming scan: $cnt_update PID duplicates stored");
+    return;
+}
+
 ##############################################################################
 # Main Routine
 ##############################################################################
@@ -157,94 +299,12 @@ if ($CONF->debug) {
     dbg("Initialize timer.");
 }
 
-# -- Open up connections to the MySQL data
 db_connect();
 
-my $sel    = 'SELECT pid, raw_picture_size FROM pictures_information';
-my $clause = 'WHERE';
-if (!$opt_all) {
-    $sel .= " $clause pid >= $opt_start";
-    $clause = 'AND';
-}
-$sel .= " $clause raw_ahash IS NOT NULL";
-$sel .= ' AND raw_dhash IS NOT NULL';
-$sel .= ' AND raw_phash IS NOT NULL';
-$sel .= ' ORDER BY pid';
-if (!$opt_all) {
-    $sel .= " LIMIT 0,$opt_limit";
-}
-if ($opt_debug) {
-    dbg($sel);
-}
-
-my $sth = $DBH->prepare($sel);
-$sth->execute();
-
-if ($sth->err) {
-    sql_die($sel, $sth->err, $sth->errstr);
-}
-
-my $cnt          = 0;
-my $cnt_progress = 0;
-my $cnt_update   = 0;
-my %seen_list    = ();
-while (my $row = $sth->fetchrow_hashref()) {
-    $cnt++;
-    $cnt_progress++;
-    if ($opt_progress && $cnt_progress => $opt_progress) {
-        msg('info', "$cnt root PIDs read");
-        $cnt_progress = 0;
-    }
-    my $root_pid   = $row->{pid};
-    my $root_ahash = $row->{raw_ahash};
-    my $root_dhash = $row->{raw_dhash};
-    my $root_phash = $row->{raw_phash};
-    my @leaf_list  = dup_hamming($root_pid);
-    if (scalar(@leaf_list) == 0) {
-        next;
-    }
-    foreach my $leaf_pid (@leaf_list) {
-        my $low_pid  = $root_pid;
-        my $high_pid = $leaf_pid;
-        if ($root_pid > $leaf_pid) {
-            $low_pid  = $leaf_pid;
-            $high_pid = $root_pid;
-        }
-        my $seen_id = $low_pid . '|' . $high_pid;
-        dbg("low_pid:$low_pid high_pid:$high_pid seen_id:$seen_id")
-          if $opt_debug;
-        if ($seen_list{$seen_id} > 0) {
-            next;
-        }
-        $seen_list{$seen_id} = 1;
-
-        # Write seen entry to database
-        if ($opt_confirm) {
-            dbg("Found duplicate $seen_id") if $opt_debug;
-            my $sql
-              = 'INSERT INTO picture_dups SET '
-              . 'root_pid = ?, '
-              . 'leaf_pid = ?, '
-              . 'date_last_maint = NOW(), '
-              . 'date_added = NOW() '
-              . 'ON DUPLICATE KEY UPDATE '
-              . 'date_last_maint = NOW() ';
-            dbg($sql) if $opt_debug;
-            my $sth_update = $DBH_UPDATE->prepare($sql);
-            $sth_update->execute($low_pid, $high_pid)
-              or die "Error updating picture_dups for $low_pid/$high_pid:"
-              . $DBH::errstr . "\n";
-            $cnt_update++;
-        } else {
-            msg('info', "Found duplicate $seen_id");
-        }
-    }
-}
+scan_dups();
+scan_hamming();
 
 db_disconnect();
-
-msg('info', "$cnt root PIDs read");
-msg('info', "$cnt_update PID duplicates found");
 
 exit;
 
