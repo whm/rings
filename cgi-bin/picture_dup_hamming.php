@@ -152,6 +152,8 @@ if ($result) {
         $leaf_pid  = $row['leaf_pid'];
         $root_size = get_size($root_pid);
         $leaf_size = get_size($leaf_pid);
+        $root_links = get_link_count($root_pid);
+        $leaf_links = get_link_count($leaf_pid);
         
         $rootDel =  '<input type="checkbox"';
         $rootDel .= ' name="in_root_' . $cnt . '"';
@@ -186,12 +188,14 @@ if ($result) {
         echo '    <td align="center">' . $rootDel . "</td>\n";
         echo '    <td align="center">'
             . $root_href
-            . "</br>size:$root_size</td>\n";
+            . '</br>size:' . number_format($root_size) . ' '
+            . "</br>links: $root_links</td>\n";
         echo '    <td>' . $rootImg . "</td>\n";
         echo '    <td>' . $leafImg . "</td>\n";
         echo '    <td align="center">'
             . $leaf_href
-            . "</br>size:$leaf_size</td>\n";
+            . '</br>size:' . number_format($leaf_size) . ' '
+            . "</br>links: $leaf_links</td>\n";
         echo '    <td align="center">' . $leafDel . "</td>\n";
         echo "  </tr>\n";
         $cnt++;

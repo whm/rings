@@ -571,6 +571,48 @@ function dup_hamming (int $pid) {
 }
 
 //-------------------------------------------------------------
+// Return a the count of links for a given pid
+
+function get_link_count (int $pid) {
+
+    global $CONF;
+    global $DBH;
+
+    $cnt = 0;
+    
+    $pic_sel = 'SELECT count(*) ';
+    $pic_sel .= ' FROM picture_rings ';
+    $pic_sel .= ' WHERE pid = ? ';
+
+    if (!$pic_stmt = $DBH->prepare($pic_sel)) {
+        sys_err('Prepare failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $pic_sel");
+        return;
+    }
+    $pic_stmt->bind_param('i', $pid);
+    if (!$pic_stmt->execute()) {
+        sys_err('Execute failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Problem statement: $pic_sel");
+        return;
+    }
+    $pic_stmt->store_result();
+    if ($pic_stmt->num_rows == 0) {
+        return 0;
+    }
+
+    $pic_stmt->bind_result($cnt);
+    if ($pic_stmt->fetch() !== true) {
+        sys_err('Fetch failed: ' . $DBH->error . '(' . $DBH->errno . ') ');
+        sys_err("Error: Problem retrieving link count for $pid");
+        return 0;
+    }
+    $pic_stmt->free_result();
+    $pic_stmt->close();
+
+    return $cnt;
+}
+
+//-------------------------------------------------------------
 // get the next id
 
 function get_next ($id) {
