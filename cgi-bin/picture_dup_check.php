@@ -129,6 +129,7 @@ if ($result) {
 ?>
 <form method="post" action="picture_dup_check_action.php">
 <table border="1">
+<?php if ($cnt == 0) { ?>
   <tr>
     <th colspan="3" align="center">
       Root
@@ -139,6 +140,7 @@ if ($result) {
       <input type="checkbox" id="in_leaf_all" onclick="leafAll(this)">
     </th>
   </tr>
+<?php } ?>
   <tr>
     <th>Delete</th>
     <th>PID</th>

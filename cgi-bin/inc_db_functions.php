@@ -620,10 +620,13 @@ function db_link_copy (int $src_pid, int $dest_pid) {
         return;
     }
     $pic_stmt->bind_result($src_uid);
+    $pic_stmt->store_result();
     while ($pic_stmt->fetch()) {
             $cmd = 'INSERT INTO picture_rings SET ';
             $cmd .= 'uid = ?, ';
             $cmd .= 'pid = ?, ';
+            $cmd .= 'date_added = NOW(), ';
+            $cmd .= 'date_last_maint = NOW() ';
             $cmd .= 'ON DUPLICATE KEY UPDATE ';
             $cmd .= 'date_last_maint = NOW() ';
             if (!$cmd_sth = $DBH->prepare($cmd)) {
@@ -639,7 +642,7 @@ function db_link_copy (int $src_pid, int $dest_pid) {
                 sys_err("Problem statement: $cmd");
                 return ;
             }
-            $cmd_sth->close();
+            $cmd_sth->free_result();
             msg_okay("picture_rings with $uid/$dest_pid");
     }
     $pic_stmt->close();
