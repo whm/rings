@@ -178,7 +178,7 @@ sub scan_dups {
 
     while (my $row = $sth->fetchrow_hashref()) {
         $cnt++;
-        $cnt_update += save_dup($row->{root_pid}, $row->{lead_pid});
+        $cnt_update += save_dup($row->{rootpid}, $row->{leafpid});
     }
 
     msg('info', "Exact scan: $cnt duplicate images found");
