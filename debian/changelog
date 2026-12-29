@@ -1,3 +1,9 @@
+picture-rings (3.43) unstable; urgency=medium
+
+  * Fix to display of duplicates in picture_dup_check.php.
+
+ -- Bill MacAllister <bill@ca-zephyr.org>  Tue, 29 Dec 2026 18:58:53 +0000
+
 picture-rings (3.42) unstable; urgency=medium
 
   * Minor bug fix to exact matching duplicates in ring-dup-hamming.

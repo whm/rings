@@ -123,13 +123,11 @@ if ($CONF['debug']) {
 }
 
 $result = $DBH->query($sel);
-if ($result) {
-    $cnt    = 0;
-    while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
+if ($result && $result->num_rows > 0) {
+    $cnt = 0;
 ?>
 <form method="post" action="picture_dup_check_action.php">
 <table border="1">
-<?php if ($cnt == 0) { ?>
   <tr>
     <th colspan="3" align="center">
       Root
@@ -140,7 +138,6 @@ if ($result) {
       <input type="checkbox" id="in_leaf_all" onclick="leafAll(this)">
     </th>
   </tr>
-<?php } ?>
   <tr>
     <th>Delete</th>
     <th>PID</th>
@@ -150,6 +147,7 @@ if ($result) {
     <th>Leaf</th>
   </tr>
 <?php
+    while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
         $root_pid  = $row['root_pid'];
         $leaf_pid  = $row['leaf_pid'];
         $root_size = get_size($root_pid);
