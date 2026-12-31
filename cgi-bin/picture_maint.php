@@ -514,7 +514,10 @@ if (!empty($row['pid'])) {
 
 # Picture matching code
 if ($this_pid > 0) {
-    $sel = dup_sql($this_pid);
+    $sel = 'SELECT root_pid as rootpid, leaf_pid as leafpid ';
+    $sel .= 'FROM picture_dups ';
+    $sel .= "WHERE root_pid = $this_pid ";
+    $sel .= "OR leaf_pid = $this_pid ";
     $result = $DBH->query($sel);
     if ($result) {
         while ($row = $result->fetch_array(MYSQLI_ASSOC)) {
